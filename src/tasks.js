@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { fail, text, oneOf, isDate, json, brDate, localDate, addDays, daysBetween, TEAMS, TEAM_NAMES, REPEATS, nextDue, isReviewCol, PRIORITIES, URGENCIES, CATEGORIES, COLORS } from './util.js';
+import { fail, text, oneOf, isDate, json, brDate, localDate, addDays, daysBetween, TEAMS, TEAM_NAMES, REPEATS, nextDue, tagOf, isReviewCol, PRIORITIES, URGENCIES, CATEGORIES, COLORS } from './util.js';
 import { isManager, requireManager } from './users.js';
 import { notifyAssigned, notifyDue, notifyComment, notifyReview, addNotice } from './notify.js';
 
@@ -31,7 +31,7 @@ const people = (db, taskId) => db.all('SELECT user_id,kind FROM task_users WHERE
 export function taskOut(t, board, links) {
   const column = columnOf(board, t.col_id);
   return { id: t.id, boardId: t.board_id, team: board.team, colId: column.id, category: column.category, title: t.title, description: t.description, requester: t.requester || '', repeat: t.repeat_rule || '',
-    priority: t.priority, urgency: t.urgency, start: t.start, due: t.due, tags: json(t.tags, []), checklist: json(t.checklist, []), pos: t.pos,
+    priority: t.priority, urgency: t.urgency, start: t.start, due: t.due, tags: json(t.tags, []).map(tagOf).filter(x => x.n), checklist: json(t.checklist, []), pos: t.pos,
     createdBy: t.created_by, createdAt: t.created_at, updatedAt: t.updated_at, completedAt: t.completed_at, archived: Boolean(t.archived_at),
     assignees: links.filter(l => l.kind === 'responsavel').map(l => l.user_id), participants: links.filter(l => l.kind === 'participante').map(l => l.user_id) };
 }
@@ -78,7 +78,7 @@ function fields(body) {
   for (const [k, label] of [['start', 'Início'], ['due', 'Prazo']]) if (body[k] !== undefined) out[k] = body[k] === '' || isDate(body[k]) ? body[k] : fail(400, `${label}: data inválida.`);
   if (body.tags !== undefined) {
     if (!Array.isArray(body.tags)) fail(400, 'Etiquetas inválidas.');
-    out.tags = JSON.stringify(body.tags.slice(0, 10).map(t => text(t, 30, 'Etiqueta')).filter(Boolean));
+    out.tags = JSON.stringify(body.tags.slice(0, 10).map(t => tagOf(typeof t === 'string' ? text(t, 30, 'Etiqueta') : { n: text(t?.n, 30, 'Etiqueta'), c: t?.c })).filter(x => x.n));
   }
   if (body.checklist !== undefined) {
     if (!Array.isArray(body.checklist) || body.checklist.length > 100) fail(400, 'Checklist inválida.');
@@ -88,10 +88,12 @@ function fields(body) {
 }
 
 export function createTask(ctx, actor, body) {
-  requireManager(actor);
   const { db } = ctx;
   return db.tx(() => {
     const board = getBoard(db, Number(body.boardId));
+    const own = !isManager(actor);
+    // Colaborador cria tarefas só nos quadros da própria equipe e sempre como responsável.
+    if (own) { if (board.team !== actor.team) fail(403, 'Você só cria tarefas nos quadros da sua equipe.'); body = { ...body, assignees: [actor.id] }; }
     const column = columnOf(board, body.colId);
     const f = { description: '', requester: '', priority: '', urgency: 'normal', start: '', due: '', tags: '[]', checklist: '[]', ...fields({ ...body, title: body.title ?? '' }) };
     if (f.start && f.due && f.start > f.due) fail(400, 'O início não pode ser depois do prazo.');
@@ -110,6 +112,7 @@ export function createTask(ctx, actor, body) {
     logStatus(db, id, column.category, f.due, now);
     const { task } = access(db, actor, id);
     for (const u of assignees) notifyAssigned(ctx, u, task, actor);
+    if (own) for (const m of db.all("SELECT id FROM users WHERE active=1 AND role='gestor' AND team=? AND id<>?", board.team, actor.id)) addNotice(db, m.id, id, 'atribuicao', `${actor.name} criou a tarefa: ${f.title}`);
     return id;
   });
 }
@@ -120,7 +123,7 @@ export function updateTask(ctx, actor, id, body) {
     const a = access(db, actor, id);
     const old = a.task;
     if (!a.manager) {
-      const allowed = ['colId', 'checkOps', 'beforeId'];
+      const allowed = ['colId', 'checkOps', 'beforeId', ...(a.task.createdBy === actor.id && a.responsible ? ['title', 'description', 'requester', 'priority', 'start', 'due', 'tags'] : [])];
       if (!a.responsible || Object.keys(body).some(k => !allowed.includes(k))) fail(403, 'Você pode atualizar o andamento e a checklist das suas tarefas. Outras alterações são feitas pelo gestor.');
     }
     if (body.checkOps !== undefined) {
@@ -177,7 +180,7 @@ export function updateTask(ctx, actor, id, body) {
     if (changed('urgency')) say('alteracao', `mudou a urgência: ${URGENCIES[old.urgency]} → ${URGENCIES[f.urgency]}.`);
     if (changed('start')) say('alteracao', `mudou o início: ${brDate(old.start)} → ${brDate(f.start)}.`);
     if (changed('due')) say('prazo', `mudou o prazo: ${brDate(old.due)} → ${brDate(f.due)}.`);
-    if (f.tags !== undefined && f.tags !== JSON.stringify(old.tags)) say('alteracao', `alterou as etiquetas para: ${JSON.parse(f.tags).join(', ') || 'nenhuma'}.`);
+    if (f.tags !== undefined && f.tags !== JSON.stringify(old.tags.map(x => ({ n: x.n, c: x.c })))) say('alteracao', `alterou as etiquetas para: ${JSON.parse(f.tags).map(x => x.n).join(', ') || 'nenhuma'}.`);
     if (f.checklist !== undefined && f.checklist !== JSON.stringify(old.checklist)) {
       const next = JSON.parse(f.checklist), prev = new Map(old.checklist.map(i => [i.t, i.ok]));
       for (const i of next) if (!prev.has(i.t)) say('checklist', `adicionou o item “${i.t}”.`); else if (prev.get(i.t) !== i.ok) say('checklist', `${i.ok ? 'concluiu' : 'reabriu'} o item “${i.t}”.`);
@@ -355,7 +358,7 @@ export function changeComment(ctx, actor, taskId, commentId, body) {
 export function detail(db, user, id) {
   const a = access(db, user, id, { archived: true });
   return {
-    task: a.task, canEdit: a.manager && !a.task.archived, canProgress: a.responsible && !a.task.archived,
+    task: a.task, canEdit: a.manager && !a.task.archived, canEditOwn: !a.manager && a.responsible && a.task.createdBy === user.id && !a.task.archived, canProgress: a.responsible && !a.task.archived,
     board: a.board,
     comments: db.all('SELECT id,parent_id parentId,user_id userId,body,important,mentions,created_at createdAt,edited_at editedAt,deleted_at deletedAt FROM comments WHERE task_id=? ORDER BY id', id).map(c => ({ ...c, body: c.deletedAt ? '' : c.body, deleted: Boolean(c.deletedAt), mentions: json(c.mentions, []) })),
     files: db.all('SELECT id,comment_id commentId,user_id userId,name,mime,size,created_at createdAt FROM files WHERE task_id=? AND removed_at IS NULL ORDER BY id', id),
@@ -419,6 +422,6 @@ export function exportCsv(db, user, tz) {
   const boards = new Map(db.all('SELECT * FROM boards').map(b => [b.id, boardOut(b)]));
   const rows = listTasks(db, user).map(t => { const b = boards.get(t.boardId); return [TEAM_NAMES[b.team], b.name, columnOf(b, t.colId).name, CATEGORIES[t.category], t.title,
     PRIORITIES[t.priority], t.requester, t.assignees.map(i => users.get(i)).join(', '), brDate(t.start), brDate(t.due),
-    t.completedAt ? brDate(localDate(t.completedAt, tz)) : '', t.tags.join(', ')]; });
+    t.completedAt ? brDate(localDate(t.completedAt, tz)) : '', t.tags.map(x => x.n).join(', ')]; });
   return '﻿' + [['Equipe', 'Quadro', 'Coluna', 'Status', 'Tarefa', 'Classificação', 'Quem passou a demanda', 'Responsáveis', 'Início', 'Prazo', 'Concluída em', 'Etiquetas'], ...rows].map(r => r.map(q).join(';')).join('\r\n');
 }

@@ -2,6 +2,7 @@ export const S = { data: null };
 export const TEAMS = { comercial: ['Comercial', '#8b5cf6'], administrativo: ['Administrativo', '#d97706'], marketing: ['Marketing', '#0e9f6e'] };
 export const PRIO = { '': ['Sem prioridade', '#3a4070'], baixa: ['Baixa', '#2b62c9'], media: ['Média', '#7c2cc0'], alta: ['Urgente', '#c8102e'] };
 export const REP = { '': 'Não repete', semanal: 'Toda semana', quinzenal: 'A cada 15 dias', mensal: 'Todo mês' };
+export const TAG_COLORS = [['#2b62c9', 'Azul'], ['#0e9f6e', 'Verde'], ['#c2580a', 'Laranja'], ['#c8102e', 'Vermelho'], ['#7c2cc0', 'Roxo'], ['#c0149f', 'Magenta'], ['#0891b2', 'Turquesa'], ['#5b6090', 'Cinza']];
 export const URG = { normal: 'Normal', urgente: 'Urgente', imediata: 'Imediata' };
 export const CAT = { pendente: ['Pendente', '#3b82f6'], andamento: ['Em andamento', '#8b5cf6'], concluida: ['Concluída', '#0e9f6e'] };
 export const ROLES = { admin: 'Administrador', gestor: 'Gestor', colaborador: 'Colaborador' };
@@ -61,7 +62,7 @@ export function scoped(p = page()) {
 export function filtered(ignoreStatus = false) {
   const f = UI.f, p = page(), today = S.data.today;
   return scoped(p).filter(t => {
-    if (f.q && !`${t.title} ${t.description} ${t.tags.join(' ')}`.toLowerCase().includes(f.q.toLowerCase())) return false;
+    if (f.q && !`${t.title} ${t.description} ${t.tags.map(x => x.n).join(' ')}`.toLowerCase().includes(f.q.toLowerCase())) return false;
     if (f.team && p.kind !== 'equipe' && t.team !== f.team) return false;
     if (f.who && p.kind !== 'pessoa' && p.kind !== 'meu' && !t.assignees.includes(+f.who)) return false;
     if (f.priority && (f.priority === 'nenhuma' ? t.priority : t.priority !== f.priority)) return false;
@@ -78,12 +79,12 @@ export function filtered(ignoreStatus = false) {
 export function cardHTML(t) {
   const n = t.checklist.filter(i => i.ok).length, p = page();
   return `<article class="card${t.category === 'concluida' ? ' done' : ''}" draggable="true" tabindex="0" data-a="open" data-id="${t.id}" data-card="${t.id}">
-  <div class="chips">${p.kind !== 'equipe' ? `<span class="chip" style="border-left:4px solid ${TEAMS[t.team][1]}">${TEAMS[t.team][0]}</span>` : ''}${t.tags.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>
+  <div class="chips">${p.kind !== 'equipe' ? `<span class="chip" style="border-left:4px solid ${TEAMS[t.team][1]}">${TEAMS[t.team][0]}</span>` : ''}${t.tags.map(x => `<span class="chip tag" style="background:${color(x.c)}">${esc(x.n)}</span>`).join('')}</div>
   <div class="t">${esc(t.title)}</div>${t.description ? `<div class="desc">${esc(t.description)}</div>` : ''}${t.requester ? `<div class="req">Pedido por <b>${esc(t.requester)}</b></div>` : ''}
   <div class="chips">${t.priority ? `<span class="chip" style="background:${PRIO[t.priority][1]}">${PRIO[t.priority][0]}</span>` : ''}
   ${isReview(board(t.boardId)?.columns.find(c => c.id === t.colId)) ? '<span class="chip rev">⏳ Aguardando revisão</span>' : ''}${t.due ? `<span class="chip ${isLate(t) ? 'late' : isNear(t) ? 'soon' : t.category === 'concluida' ? 'ok' : ''}">${isLate(t) ? 'Atrasada ' : ''}${fmt(t.due)}</span>` : ''}${t.checklist.length ? `<span class="chip">☑ ${n}/${t.checklist.length}</span>` : ''}${t.commentCount ? `<span class="chip">💬 ${t.commentCount}</span>` : ''}${t.repeat ? '<span class="chip" title="Tarefa que se repete">🔁</span>' : ''}${t.fileCount ? `<span class="chip">📎 ${t.fileCount}</span>` : ''}<span class="avs">${t.assignees.map(av).join('')}</span></div></article>`;
 }
-const quickAdd = key => manager() ? `<form class="add" data-f="quick" data-id="${esc(key)}"><input id="add-${esc(key)}" placeholder="+ Adicionar tarefa (Enter)" aria-label="Nova tarefa" maxlength="200"></form>` : '';
+const quickAdd = key => (manager() || page().kind === 'meu') ? `<form class="add" data-f="quick" data-id="${esc(key)}"><input id="add-${esc(key)}" placeholder="+ Adicionar tarefa (Enter)" aria-label="Nova tarefa" maxlength="200"></form>` : '';
 export const singleBoard = () => { const p = page(); if (p.kind !== 'equipe') return null; return board(UI.board[p.team]) || null; };
 
 function vBoard(list) {
@@ -157,7 +158,7 @@ export function header() {
   ${p.kind === 'equipe' ? `<select id="board" data-c="board" aria-label="Quadro">${opt('', 'Escolher quadro…', UI.board[p.team])}${opt(-1, 'Todos os quadros', UI.board[p.team])}${boards.map(b => opt(b.id, b.name, UI.board[p.team])).join('')}</select><button class="ghost" data-a="newboard">Novo quadro</button>${singleBoard() ? '<button class="ghost" data-a="boardcfg">Configurar quadro</button>' : ''}` : ''}
   ${m && (p.kind === 'geral' || p.kind === 'pessoa') ? `<select id="person" data-c="person" aria-label="Ver painel de colaborador">${opt('', 'Ver painel de…', p.who)}${S.data.users.map(u => opt(u.id, u.name + (u.active ? '' : ' (desativado)'), p.who)).join('')}</select>` : ''}</div>
   <div class="hr"><span class="sp"></span><button data-a="notices" aria-label="Avisos">🔔<span class="lt"> Avisos</span>${S.data.unread ? `<span class="badge">${S.data.unread}</span>` : ''}</button>
-  ${m && isTaskPage(p) ? `<button class="pri" data-a="newtask">Nova tarefa${p.kind === 'pessoa' ? ' para ' + esc(user(p.who).name.split(' ')[0]) : ''}</button>` : ''}</div></div>
+  ${(m || p.kind === 'meu') && isTaskPage(p) ? `<button class="pri" data-a="newtask">Nova tarefa${p.kind === 'pessoa' ? ' para ' + esc(user(p.who).name.split(' ')[0]) : ''}</button>` : ''}</div></div>
   ${isTaskPage(p) ? `<nav class="tabs">${Object.entries(VIEWS).map(([k, [n]]) => `<button class="${UI.view === k ? 'on' : ''}" data-a="view" data-id="${k}">${n}</button>`).join('')}</nav>
   <div class="row filters${UI.fopen ? ' fopen' : ''}"><input type="search" id="q" placeholder="Buscar tarefas" aria-label="Buscar tarefas" value="${esc(f.q)}"><button type="button" class="ftoggle" data-a="filters" aria-expanded="${Boolean(UI.fopen)}">Filtros${Object.values(f).some(Boolean) ? ' •' : ''}</button><div class="fsel">
   ${p.kind !== 'equipe' ? sel('team', 'Todas as equipes', opts(TEAMS, f.team)) : ''}

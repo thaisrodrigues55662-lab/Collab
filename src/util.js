@@ -47,3 +47,11 @@ export function nextDue(date, rule) {
   return localIso(new Date(y, m - 1, d + (rule === 'semanal' ? 7 : 15)));
 }
 const localIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+export const TAG_COLORS = ['#2b62c9', '#0e9f6e', '#c2580a', '#c8102e', '#7c2cc0', '#c0149f', '#0891b2', '#5b6090'];
+/** Etiqueta = { n: nome, c: cor }. Etiquetas antigas (só texto) ganham uma cor fixa a partir do nome. */
+export function tagOf(t) {
+  const n = String(typeof t === 'string' ? t : t?.n ?? '').trim().slice(0, 30);
+  const c = typeof t === 'object' && TAG_COLORS.includes(t?.c) ? t.c : TAG_COLORS[[...n].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % TAG_COLORS.length];
+  return { n, c };
+}

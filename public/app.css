@@ -274,3 +274,6 @@ header .pri[data-a=newtask]::before{content:"+ "}
 .note.review textarea{width:100%}
 
 .picker{display:grid;gap:12px}.picker h2{margin:0}.pickcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;color:var(--fg);font:inherit;text-align:left;display:grid;gap:4px;border-top:4px solid var(--tc);padding:14px;min-height:96px;cursor:pointer}.pickcard h3{margin:0}
+
+.chip.tag{color:#fff}.chip.tag .x{background:none;border:0;color:#fff;padding:0 0 0 4px;font-size:13px;line-height:1;cursor:pointer;min-height:0}
+.chip.tag{display:inline-flex;align-items:center;gap:2px}

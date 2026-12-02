@@ -503,3 +503,31 @@ test('comentários podem ser editados e apagados; tarefas repetem ao concluir', 
     assert.equal((await bia('GET', `/api/tasks/${next.id}`)).status, 404);
   } finally { await s.stop(); }
 });
+
+test('colaborador cria as próprias tarefas; etiquetas têm cor', async () => {
+  const s = await start();
+  try {
+    const caio = await s.person('Caio Col', 'marketing'), bia = await s.person('Bia Col', 'comercial');
+    const st = ok(await caio('GET', '/api/state'));
+    const mk = boardOf(st, 'marketing');
+    assert.ok(mk, 'colaborador enxerga os quadros da própria equipe');
+    assert.ok(!boardOf(st, 'comercial'));
+    const com = boardOf(ok(await s.admin('GET', '/api/state')), 'comercial');
+    assert.equal((await caio('POST', '/api/tasks', { boardId: com.id, title: 'x' })).status, 403, 'outra equipe');
+    // tenta atribuir a outra pessoa: vira dele mesmo
+    const { id } = ok(await caio('POST', '/api/tasks', { boardId: mk.id, title: 'Minha tarefa', assignees: [bia.id], description: 'd', due: addDays(today(), 3), tags: [{ n: 'Urgente', c: '#c8102e' }, 'texto'] }));
+    const d = ok(await caio('GET', `/api/tasks/${id}`));
+    assert.deepEqual(d.task.assignees, [caio.id]);
+    assert.equal(d.canEditOwn, true); assert.equal(d.canEdit, false);
+    assert.equal(d.task.tags[0].c, '#c8102e'); assert.match(d.task.tags[1].c, /^#[0-9a-f]{6}$/i);
+    assert.equal((await bia('GET', `/api/tasks/${id}`)).status, 404);
+    // edita o que é dele, mas não responsáveis/quadro
+    ok(await caio('PATCH', `/api/tasks/${id}`, { title: 'Novo nome', tags: [{ n: 'Ok', c: '#0e9f6e' }] }));
+    assert.equal((await caio('PATCH', `/api/tasks/${id}`, { assignees: [bia.id] })).status, 403);
+    assert.equal((await caio('PATCH', `/api/tasks/${id}`, { boardId: com.id })).status, 403);
+    // tarefa criada por gestor continua só andamento
+    const t2 = ok(await s.admin('POST', '/api/tasks', { boardId: mk.id, title: 'Do gestor', assignees: [caio.id] })).id;
+    assert.equal((await caio('PATCH', `/api/tasks/${t2}`, { title: 'x' })).status, 403);
+    assert.equal(ok(await caio('GET', `/api/tasks/${t2}`)).canEditOwn, false);
+  } finally { await s.stop(); }
+});

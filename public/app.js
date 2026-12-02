@@ -1,4 +1,4 @@
-import { S, UI, TEAMS, PRIO, URG, CAT, ROLES, $, esc, color, opt, opts, iso, addDays, fmt, fmtFull, when, size, manager, admin, user, userName, board, REP, isReview, av, page, isTaskPage, header, taskArea, singleBoard, bars, attentionRows } from './views.js';
+import { S, UI, TEAMS, PRIO, URG, CAT, ROLES, $, esc, color, opt, opts, iso, addDays, fmt, fmtFull, when, size, manager, admin, user, userName, board, REP, TAG_COLORS, isReview, av, page, isTaskPage, header, taskArea, singleBoard, bars, attentionRows } from './views.js';
 
 const root = $('#root'), O = $('#overlay'), O2 = $('#overlay2');
 let modalHandler = null, openTask = null, events = null, mailOn = false, inviteToken = '';
@@ -121,7 +121,7 @@ async function showTask(id, keep = false) {
   drawTask();
 }
 function drawTask() {
-  const { id, tab, data } = openTask, t = data.task, edit = data.canEdit, progress = data.canProgress;
+  const { id, tab, data } = openTask, t = data.task, edit = data.canEdit, own = edit || data.canEditOwn, progress = data.canProgress;
   const scroll = O.scrollTop;
   const draft = drafts.get(id) || (drafts.set(id, emptyDraft()), drafts.get(id));
   const dis = on => on ? '' : ' disabled';
@@ -134,16 +134,17 @@ function drawTask() {
     <div class="row"><button class="danger" data-m="rv-adj">Pedir ajustes</button><span class="sp"></span><button class="pri" data-m="rv-ok">Aprovar</button></div></div>` : '<div class="note review">⏳ Enviada para revisão. O gestor vai aprovar ou pedir ajustes.</div>') : '';
   if (tab === 'detalhes') body = reviewBox + `<div class="fields">
     ${field('Status', `<select id="t-colId" data-k="colId"${dis(progress)}>${b.columns.map(c => opt(c.id, `${c.name}`, t.colId)).join('')}</select>`)}
-    ${field('Classificação da demanda', `<select id="t-priority" data-k="priority"${dis(edit)}>${opts(Object.fromEntries(Object.entries(PRIO).filter(([k]) => k || t.priority === '')), t.priority)}</select>`)}
-    ${field('Prazo de entrega', `<input type="date" id="t-due" data-k="due" value="${esc(t.due)}"${dis(edit)}>`)}
-    ${field('Quem passou a demanda', `<input id="t-requester" data-k="requester" maxlength="80" list="t-req-list" value="${esc(t.requester)}"${dis(edit)}><datalist id="t-req-list">${S.data.users.filter(u => u.active).map(u => `<option value="${esc(u.name)}">`).join('')}</datalist>`)}
+    ${field('Classificação da demanda', `<select id="t-priority" data-k="priority"${dis(own)}>${opts(Object.fromEntries(Object.entries(PRIO).filter(([k]) => k || t.priority === '')), t.priority)}</select>`)}
+    ${field('Prazo de entrega', `<input type="date" id="t-due" data-k="due" value="${esc(t.due)}"${dis(own)}>`)}
+    ${field('Quem passou a demanda', `<input id="t-requester" data-k="requester" maxlength="80" list="t-req-list" value="${esc(t.requester)}"${dis(own)}><datalist id="t-req-list">${S.data.users.filter(u => u.active).map(u => `<option value="${esc(u.name)}">`).join('')}</datalist>`)}
     ${field('Repetir (cria a próxima ao concluir)', `<select id="t-repeat" data-k="repeat"${dis(edit)}>${opts(REP, t.repeat)}</select>`)}
-    ${field('Início', `<input type="date" id="t-start" data-k="start" value="${esc(t.start)}"${dis(edit)}>`)}
+    ${field('Início', `<input type="date" id="t-start" data-k="start" value="${esc(t.start)}"${dis(own)}>`)}
     ${field('Equipe e quadro', `<select id="t-boardId" data-k="boardId"${dis(edit)}>${boards.map(x => opt(x.id, `${TEAMS[x.team][0]} · ${x.name}`, t.boardId)).join('')}</select>`)}</div>
     <div><div class="lbl">Responsáveis</div><div class="pick">${S.data.users.filter(u => t.assignees.includes(u.id) || (edit && u.active)).map(u => `<button data-m="assign" data-id="${u.id}" class="${t.assignees.includes(u.id) ? 'on' : ''}" aria-pressed="${t.assignees.includes(u.id)}"${dis(edit)}>${av(u.id)}${esc(u.name)}</button>`).join('') || '<span class="muted">Ninguém atribuído.</span>'}</div></div>
     ${t.participants.length ? `<div><div class="lbl">Participantes (acompanham e comentam)</div><div class="pick">${t.participants.map(u => `<span class="chip">${esc(userName(u))}${edit ? ` <button class="ghost" data-m="unpart" data-id="${u}" aria-label="Remover participante">✕</button>` : ''}</span>`).join('')}</div></div>` : ''}
-    ${field('Etiquetas (separadas por vírgula)', `<input id="t-tags" data-k="tags" value="${esc(t.tags.join(', '))}"${dis(edit)}>`)}
-    ${field('Descrição', `<textarea id="t-description" data-k="description" rows="4" maxlength="10000"${dis(edit)}>${esc(t.description)}</textarea>`)}
+    <div><div class="lbl">Etiquetas</div><div class="pick">${t.tags.map((x, i) => `<span class="chip tag" style="background:${color(x.c)}">${esc(x.n)}${own ? ` <button type="button" class="x" data-m="deltag" data-id="${i}" aria-label="Remover etiqueta ${esc(x.n)}">×</button>` : ''}</span>`).join('') || '<span class="muted">Nenhuma etiqueta.</span>'}</div>
+    ${own && t.tags.length < 10 ? `<form class="li" data-m="addtag"><input type="text" id="t-newtag" placeholder="Nova etiqueta" aria-label="Nova etiqueta" maxlength="30"><select id="t-tagcolor" aria-label="Cor da etiqueta">${TAG_COLORS.map(([c, n]) => opt(c, n, '')).join('')}</select><button>Adicionar</button></form>` : ''}</div>
+    ${field('Descrição', `<textarea id="t-description" data-k="description" rows="4" maxlength="10000"${dis(own)}>${esc(t.description)}</textarea>`)}
     <div><div class="lbl">Checklist ${t.checklist.filter(i => i.ok).length}/${t.checklist.length}</div>${t.checklist.map((i, n) => `<div class="li"><input type="checkbox" id="ck${n}" data-k="check" data-n="${n}"${i.ok ? ' checked' : ''}${dis(progress)}><label class="grow" for="ck${n}">${esc(i.t)}</label>${progress ? `<button class="ghost" data-m="delcheck" data-id="${n}" aria-label="Remover item">✕</button>` : ''}</div>`).join('')}
     ${progress ? '<form class="li" data-m="addcheck"><input type="text" id="t-newcheck" placeholder="Novo item" aria-label="Novo item" maxlength="200"><button>Adicionar</button></form>' : ''}</div>
     <p class="muted">Criada por ${esc(userName(t.createdBy))} em ${when(t.createdAt)}${t.completedAt ? ` · concluída em ${when(t.completedAt)}` : ''}</p>
@@ -152,7 +153,7 @@ function drawTask() {
   if (tab === 'anexos') body = `${t.archived ? '' : `<div class="drop" id="drop"><span>Arraste arquivos para cá ou escolha no aparelho (até ${S.data.maxUploadMb} MB cada).</span><input type="file" id="t-files" data-k="files" multiple aria-label="Anexar arquivos"></div>`}
     <div class="stack">${data.files.map(f => fileRow(f, data)).join('') || '<p class="muted">Nenhum arquivo anexado.</p>'}</div>`;
   if (tab === 'historico') body = `<div class="stack">${data.events.map(e => `<div class="thread"><span class="muted">${when(e.at)}</span><p>${esc(e.text)}</p></div>`).join('')}</div>`;
-  modal(`<div class="row">${edit && tab === 'detalhes' ? `<input class="title" id="t-title" data-k="title" value="${esc(t.title)}" aria-label="Nome da tarefa" maxlength="200">` : `<h2 class="title">${esc(t.title)}</h2>`}<button class="ghost" data-a="close">Fechar</button></div>
+  modal(`<div class="row">${own && tab === 'detalhes' ? `<input class="title" id="t-title" data-k="title" value="${esc(t.title)}" aria-label="Nome da tarefa" maxlength="200">` : `<h2 class="title">${esc(t.title)}</h2>`}<button class="ghost" data-a="close">Fechar</button></div>
   ${t.archived ? '<div class="note">Tarefa arquivada. O histórico continua disponível.</div>' : ''}
   <div class="mtabs">${[['detalhes', 'Detalhes'], ['comentarios', `Comentários (${data.comments.length})`], ['anexos', `Anexos (${data.files.length})`], ['historico', 'Histórico']].map(([k, n]) => `<button class="${tab === k ? 'on' : ''}" data-m="tab" data-id="${k}">${n}</button>`).join('')}</div>${body}`, taskAction);
   O.scrollTop = scroll;
@@ -214,12 +215,13 @@ async function taskAction(act, el) {
     if (k === 'files') { const list = [...el.files]; el.blur(); await uploadFiles(id, list); await showTask(id, true); return refresh(); }
     if (!k) return;
     if (k === 'check') return patch({ checkOps: [{ op: 'toggle', t: t.checklist[+el.dataset.n].t, ok: el.checked }] });
-    if (k === 'tags') return patch({ tags: el.value.split(',').map(s => s.trim()).filter(Boolean) });
     return patch({ [k]: k === 'boardId' ? +el.value : el.value });
   }
   if (act === 'assign') { const u = +el.dataset.id; return patch({ assignees: t.assignees.includes(u) ? t.assignees.filter(x => x !== u) : [...t.assignees, u] }); }
   if (act === 'unpart') return patch({ removeParticipant: +el.dataset.id });
   if (act === 'addcheck') { const v = val('t-newcheck'); if (!v) return; await patch({ checkOps: [{ op: 'add', t: v }] }); return $('#t-newcheck')?.focus(); }
+  if (act === 'addtag') { const n = val('t-newtag'); if (!n) return; if (t.tags.some(x => x.n.toLowerCase() === n.toLowerCase())) return toast('Essa etiqueta já existe.'); await patch({ tags: [...t.tags, { n, c: val('t-tagcolor') }] }); return $('#t-newtag')?.focus(); }
+  if (act === 'deltag') return patch({ tags: t.tags.filter((_, i) => i !== +el.dataset.id) });
   if (act === 'delcheck') return patch({ checkOps: [{ op: 'del', t: t.checklist[+el.dataset.id].t }] });
   if (act === 'ce-edit') { openTask.editing = +el.dataset.id; drawTask(); return $('#ce-body')?.focus(); }
   if (act === 'ce-cancel') { openTask.editing = null; return drawTask(); }
@@ -282,8 +284,9 @@ async function viewFile(f) {
 function newTask(preset = {}) {
   const p = page();
   const team = p.team || (p.kind === 'pessoa' ? user(p.who).team : S.data.me.team);
-  const chosen = new Set(p.kind === 'pessoa' && user(p.who).active ? [p.who] : []);
-  const def = singleBoard()?.id || S.data.boards.find(b => b.team === team)?.id || S.data.boards[0]?.id;
+  const mgr = manager(), chosen = new Set(!mgr ? [S.data.me.id] : p.kind === 'pessoa' && user(p.who).active ? [p.who] : []);
+  const myBoards = mgr ? S.data.boards : S.data.boards.filter(b => b.team === S.data.me.team);
+  const def = (mgr ? singleBoard()?.id : null) || myBoards.find(b => b.team === team)?.id || myBoards[0]?.id;
   if (!def) return toast('Crie um quadro antes de cadastrar tarefas.');
   const cols = id => board(+id).columns.map(c => opt(c.id, c.name, preset.colId)).join('');
   const names = S.data.users.filter(u => u.active).map(u => u.name);
@@ -294,8 +297,8 @@ function newTask(preset = {}) {
   <div class="fields">${field('Classificação da demanda *', `<select id="n-prio" required>${opt('', 'Escolha…', '')}${opt('baixa', 'Baixa', '')}${opt('media', 'Média', '')}${opt('alta', 'Urgente', '')}</select>`)}
   ${input('n-due', 'Data de entrega *', preset.due || '', 'date', 'required')}${field('Repetir', `<select id="n-rep">${opts(REP, '')}</select>`)}
   ${field('Quem passou a demanda *', `<input id="n-req" required maxlength="80" list="n-req-list" autocomplete="off" placeholder="Nome de quem pediu"><datalist id="n-req-list">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`)}</div>
-  <div><div class="lbl">Responsável pela tarefa * (de qualquer equipe)</div><div class="pick">${S.data.users.filter(u => u.active).map(u => `<button type="button" data-m="pick" data-id="${u.id}" class="${chosen.has(u.id) ? 'on' : ''}" aria-pressed="${chosen.has(u.id)}">${av(u.id)}${esc(u.name)} <span class="muted">· ${TEAMS[u.team][0]}</span></button>`).join('')}</div></div>
-  <div class="fields">${field('Equipe e quadro', `<select id="n-board" data-k="board">${S.data.boards.map(b => opt(b.id, `${TEAMS[b.team][0]} · ${b.name}`, def)).join('')}</select>`)}
+  <div><div class="lbl">${mgr ? 'Responsável pela tarefa * (de qualquer equipe)' : 'Responsável: você'}</div><div class="pick">${S.data.users.filter(u => u.active && (mgr || u.id === S.data.me.id)).map(u => `<button type="button" data-m="pick" data-id="${u.id}" class="${chosen.has(u.id) ? 'on' : ''}" aria-pressed="${chosen.has(u.id)}">${av(u.id)}${esc(u.name)} <span class="muted">· ${TEAMS[u.team][0]}</span></button>`).join('')}</div></div>
+  <div class="fields">${field('Equipe e quadro', `<select id="n-board" data-k="board">${myBoards.map(b => opt(b.id, `${TEAMS[b.team][0]} · ${b.name}`, def)).join('')}</select>`)}
   ${field('Status inicial', `<select id="n-col">${cols(def)}</select>`)}${input('n-start', 'Início (opcional)', '', 'date')}</div>
   ${field('Anexos (opcional)', '<input type="file" id="n-files" multiple>')}<button class="pri" id="n-send">Criar tarefa</button></form>`, async (act, el) => {
     if (act === 'change' && el.dataset.k === 'board') $('#n-col').innerHTML = cols(el.value);

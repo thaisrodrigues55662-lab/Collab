@@ -95,7 +95,7 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
     return {
       me: meOut(user), today: localDate(Date.now(), cfg.tz), tz: cfg.tz, company: s.company, maxUploadMb: Math.round(cfg.maxUpload / 1048576), consentText: U.consentText(db),
       mailOn: mailConfigured(cfg), users: db.all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map(u => publicUser(u, user)),
-      boards: db.all('SELECT * FROM boards WHERE archived_at IS NULL ORDER BY id').filter(b => manager || visible.has(b.id)).map(T.boardOut),
+      boards: db.all('SELECT * FROM boards WHERE archived_at IS NULL ORDER BY id').filter(b => manager || visible.has(b.id) || b.team === user.team).map(T.boardOut),
       tasks,
       notices: db.all('SELECT id,task_id taskId,type,text,at,read_at readAt FROM notices WHERE user_id=? ORDER BY id DESC LIMIT 60', user.id)
         .map(n => (manager || tasks.some(t => t.id === n.taskId)) ? n : { ...n, text: 'Aviso de uma tarefa à qual você não tem mais acesso.', taskId: null }),
