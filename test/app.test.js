@@ -365,3 +365,25 @@ test('convite sem e-mail configurado devolve o link ao administrador', async () 
     assert.equal(ok(await s.admin('GET', '/api/state')).mailOn, false);
   } finally { await s.stop(); }
 });
+
+test('tarefa guarda solicitante e classificação; sem solicitante usa quem criou', async () => {
+  const s = await start();
+  try {
+    const st = ok(await s.admin('GET', '/api/state'));
+    const boardId = boardOf(st, 'comercial').id, me = st.me.id;
+    const a = ok(await s.admin('POST', '/api/tasks', { boardId, title: 'Proposta', description: 'Enviar até sexta', requester: 'Diretor Paulo', priority: 'alta', due: today(), assignees: [me] }));
+    const b = ok(await s.admin('POST', '/api/tasks', { boardId, title: 'Sem solicitante', assignees: [me] }));
+    const list = ok(await s.admin('GET', '/api/state')).tasks;
+    assert.equal(list.find(t => t.id === a.id).requester, 'Diretor Paulo');
+    assert.equal(list.find(t => t.id === b.id).requester, 'Alice Admin');
+    ok(await s.admin('PATCH', `/api/tasks/${a.id}`, { requester: 'Maria' }));
+    const det = ok(await s.admin('GET', `/api/tasks/${a.id}`));
+    assert.equal(det.task.requester, 'Maria');
+    assert.ok(det.events.some(e => /quem passou a demanda: Diretor Paulo → Maria/.test(e.text)));
+    const csv = (await s.admin('GET', '/api/export.csv')).body;
+    assert.match(csv, /Quem passou a demanda/);
+    assert.match(csv, /Urgente/);
+    const c = await s.person('Caio Reis', 'comercial');
+    assert.ok((await c('PATCH', `/api/tasks/${a.id}`, { requester: 'X' })).status >= 400, 'colaborador sem acesso não altera');
+  } finally { await s.stop(); }
+});

@@ -30,7 +30,7 @@ const columnOf = (board, id) => board.columns.find(c => c.id === id) || board.co
 const people = (db, taskId) => db.all('SELECT user_id,kind FROM task_users WHERE task_id=?', taskId);
 export function taskOut(t, board, links) {
   const column = columnOf(board, t.col_id);
-  return { id: t.id, boardId: t.board_id, team: board.team, colId: column.id, category: column.category, title: t.title, description: t.description,
+  return { id: t.id, boardId: t.board_id, team: board.team, colId: column.id, category: column.category, title: t.title, description: t.description, requester: t.requester || '',
     priority: t.priority, urgency: t.urgency, start: t.start, due: t.due, tags: json(t.tags, []), checklist: json(t.checklist, []), pos: t.pos,
     createdBy: t.created_by, createdAt: t.created_at, updatedAt: t.updated_at, completedAt: t.completed_at, archived: Boolean(t.archived_at),
     assignees: links.filter(l => l.kind === 'responsavel').map(l => l.user_id), participants: links.filter(l => l.kind === 'participante').map(l => l.user_id) };
@@ -71,6 +71,7 @@ function fields(body) {
   const out = {};
   if (body.title !== undefined) out.title = text(body.title, 200, 'Nome da tarefa', { required: true });
   if (body.description !== undefined) out.description = text(body.description, 10000, 'Descrição');
+  if (body.requester !== undefined) out.requester = text(body.requester, 80, 'Quem passou a demanda');
   if (body.priority !== undefined) out.priority = oneOf(body.priority, Object.keys(PRIORITIES), 'Prioridade');
   if (body.urgency !== undefined) out.urgency = oneOf(body.urgency, Object.keys(URGENCIES), 'Urgência');
   for (const [k, label] of [['start', 'Início'], ['due', 'Prazo']]) if (body[k] !== undefined) out[k] = body[k] === '' || isDate(body[k]) ? body[k] : fail(400, `${label}: data inválida.`);
@@ -91,14 +92,15 @@ export function createTask(ctx, actor, body) {
   return db.tx(() => {
     const board = getBoard(db, Number(body.boardId));
     const column = columnOf(board, body.colId);
-    const f = { description: '', priority: '', urgency: 'normal', start: '', due: '', tags: '[]', checklist: '[]', ...fields({ ...body, title: body.title ?? '' }) };
+    const f = { description: '', requester: '', priority: '', urgency: 'normal', start: '', due: '', tags: '[]', checklist: '[]', ...fields({ ...body, title: body.title ?? '' }) };
     if (f.start && f.due && f.start > f.due) fail(400, 'O início não pode ser depois do prazo.');
     let assignees = userIds(db, body.assignees || [], 'Responsáveis');
     if (column.autoPriority) f.priority = column.autoPriority;
+    if (!f.requester) f.requester = actor.name;
     if (column.autoAssignee && !assignees.includes(column.autoAssignee) && db.get('SELECT 1 FROM users WHERE id=? AND active=1', column.autoAssignee)) assignees.push(column.autoAssignee);
     const now = Date.now();
-    const id = Number(db.run(`INSERT INTO tasks(board_id,col_id,title,description,priority,urgency,start,due,tags,checklist,pos,created_by,created_at,updated_at,completed_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, board.id, column.id, f.title, f.description, f.priority, f.urgency, f.start, f.due, f.tags, f.checklist, now, actor.id, now, now,
+    const id = Number(db.run(`INSERT INTO tasks(board_id,col_id,title,description,requester,priority,urgency,start,due,tags,checklist,pos,created_by,created_at,updated_at,completed_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, board.id, column.id, f.title, f.description, f.requester, f.priority, f.urgency, f.start, f.due, f.tags, f.checklist, now, actor.id, now, now,
       column.category === 'concluida' ? now : null).lastInsertRowid);
     for (const u of assignees) db.run("INSERT INTO task_users(task_id,user_id,kind) VALUES(?,?,'responsavel')", id, u);
     event(db, id, actor.id, 'criacao', `Tarefa criada por ${actor.name} em ${board.name} / ${column.name}. Prazo: ${brDate(f.due)}.`);
@@ -166,7 +168,8 @@ export function updateTask(ctx, actor, id, body) {
     const changed = k => f[k] !== undefined && f[k] !== old[k];
     if (changed('title')) say('alteracao', `renomeou de “${old.title}” para “${f.title}”.`);
     if (changed('description')) say('alteracao', `alterou a descrição. Texto anterior: “${old.description || 'vazio'}”`);
-    if (changed('priority')) say('alteracao', `mudou a prioridade: ${PRIORITIES[old.priority]} → ${PRIORITIES[f.priority]}.`);
+    if (changed('requester')) say('alteracao', `mudou quem passou a demanda: ${old.requester || 'não informado'} → ${f.requester || 'não informado'}.`);
+    if (changed('priority')) say('alteracao', `mudou a classificação: ${PRIORITIES[old.priority]} → ${PRIORITIES[f.priority]}.`);
     if (changed('urgency')) say('alteracao', `mudou a urgência: ${URGENCIES[old.urgency]} → ${URGENCIES[f.urgency]}.`);
     if (changed('start')) say('alteracao', `mudou o início: ${brDate(old.start)} → ${brDate(f.start)}.`);
     if (changed('due')) say('prazo', `mudou o prazo: ${brDate(old.due)} → ${brDate(f.due)}.`);
@@ -320,7 +323,7 @@ export function exportCsv(db, user, tz) {
   const users = new Map(db.all('SELECT id,name FROM users').map(u => [u.id, u.name]));
   const boards = new Map(db.all('SELECT * FROM boards').map(b => [b.id, boardOut(b)]));
   const rows = listTasks(db, user).map(t => { const b = boards.get(t.boardId); return [TEAM_NAMES[b.team], b.name, columnOf(b, t.colId).name, CATEGORIES[t.category], t.title,
-    PRIORITIES[t.priority], URGENCIES[t.urgency], t.assignees.map(i => users.get(i)).join(', '), brDate(t.start), brDate(t.due),
+    PRIORITIES[t.priority], t.requester, t.assignees.map(i => users.get(i)).join(', '), brDate(t.start), brDate(t.due),
     t.completedAt ? brDate(localDate(t.completedAt, tz)) : '', t.tags.join(', ')]; });
-  return '﻿' + [['Equipe', 'Quadro', 'Coluna', 'Status', 'Tarefa', 'Prioridade', 'Urgência', 'Responsáveis', 'Início', 'Prazo', 'Concluída em', 'Etiquetas'], ...rows].map(r => r.map(q).join(';')).join('\r\n');
+  return '﻿' + [['Equipe', 'Quadro', 'Coluna', 'Status', 'Tarefa', 'Classificação', 'Quem passou a demanda', 'Responsáveis', 'Início', 'Prazo', 'Concluída em', 'Etiquetas'], ...rows].map(r => r.map(q).join(';')).join('\r\n');
 }

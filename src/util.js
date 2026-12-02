@@ -5,7 +5,7 @@ export const fail = (status, message) => { throw new HttpError(status, message);
 
 export const TEAMS = ['comercial', 'administrativo', 'marketing'];
 export const TEAM_NAMES = { comercial: 'Comercial', administrativo: 'Administrativo', marketing: 'Marketing' };
-export const PRIORITIES = { '': 'Sem prioridade', baixa: 'Baixa', media: 'Média', alta: 'Alta' };
+export const PRIORITIES = { '': 'Sem prioridade', baixa: 'Baixa', media: 'Média', alta: 'Urgente' };
 export const URGENCIES = { normal: 'Normal', urgente: 'Urgente', imediata: 'Imediata' };
 export const CATEGORIES = { pendente: 'Pendente', andamento: 'Em andamento', concluida: 'Concluída' };
 export const COLORS = ['#6d28d9', '#c0149f', '#d9153f', '#c2580a', '#0b7a55', '#1d63d8', '#5b6090'];

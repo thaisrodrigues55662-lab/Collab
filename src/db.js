@@ -48,6 +48,8 @@ export function openDb(dataDir) {
   raw.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
   raw.exec(SCHEMA);
   const have = new Set(raw.prepare('PRAGMA table_info(users)').all().map(c => c.name));
+  const haveT = new Set(raw.prepare('PRAGMA table_info(tasks)').all().map(c => c.name));
+  if (!haveT.has('requester')) raw.exec("ALTER TABLE tasks ADD COLUMN requester TEXT NOT NULL DEFAULT ''");
   for (const [col, type] of [['invite_hash', 'TEXT'], ['invite_expires', 'INTEGER'], ['invite_sent_at', 'INTEGER'], ['invite_error', 'TEXT']])
     if (!have.has(col)) raw.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);
   const cache = new Map();

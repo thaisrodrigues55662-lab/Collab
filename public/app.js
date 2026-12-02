@@ -130,10 +130,10 @@ function drawTask() {
   let body = '';
   if (tab === 'detalhes') body = `<div class="fields">
     ${field('Status', `<select id="t-colId" data-k="colId"${dis(progress)}>${b.columns.map(c => opt(c.id, `${c.name}`, t.colId)).join('')}</select>`)}
-    ${field('Prioridade', `<select id="t-priority" data-k="priority"${dis(edit)}>${opts(PRIO, t.priority)}</select>`)}
-    ${field('Urgência', `<select id="t-urgency" data-k="urgency"${dis(edit)}>${opts(URG, t.urgency)}</select>`)}
-    ${field('Início', `<input type="date" id="t-start" data-k="start" value="${esc(t.start)}"${dis(edit)}>`)}
+    ${field('Classificação da demanda', `<select id="t-priority" data-k="priority"${dis(edit)}>${opts(Object.fromEntries(Object.entries(PRIO).filter(([k]) => k || t.priority === '')), t.priority)}</select>`)}
     ${field('Prazo de entrega', `<input type="date" id="t-due" data-k="due" value="${esc(t.due)}"${dis(edit)}>`)}
+    ${field('Quem passou a demanda', `<input id="t-requester" data-k="requester" maxlength="80" list="t-req-list" value="${esc(t.requester)}"${dis(edit)}><datalist id="t-req-list">${S.data.users.filter(u => u.active).map(u => `<option value="${esc(u.name)}">`).join('')}</datalist>`)}
+    ${field('Início', `<input type="date" id="t-start" data-k="start" value="${esc(t.start)}"${dis(edit)}>`)}
     ${field('Equipe e quadro', `<select id="t-boardId" data-k="boardId"${dis(edit)}>${boards.map(x => opt(x.id, `${TEAMS[x.team][0]} · ${x.name}`, t.boardId)).join('')}</select>`)}</div>
     <div><div class="lbl">Responsáveis</div><div class="pick">${S.data.users.filter(u => t.assignees.includes(u.id) || (edit && u.active)).map(u => `<button data-m="assign" data-id="${u.id}" class="${t.assignees.includes(u.id) ? 'on' : ''}" aria-pressed="${t.assignees.includes(u.id)}"${dis(edit)}>${av(u.id)}${esc(u.name)}</button>`).join('') || '<span class="muted">Ninguém atribuído.</span>'}</div></div>
     ${t.participants.length ? `<div><div class="lbl">Participantes (acompanham e comentam)</div><div class="pick">${t.participants.map(u => `<span class="chip">${esc(userName(u))}${edit ? ` <button class="ghost" data-m="unpart" data-id="${u}" aria-label="Remover participante">✕</button>` : ''}</span>`).join('')}</div></div>` : ''}
@@ -238,7 +238,7 @@ async function taskAction(act, el) {
   if (act === 'view') return viewFile(data.files.find(f => f.id === +el.dataset.id));
   if (act === 'delfile') { if (!confirmTwice(el, 'Confirmar remoção')) return; await run(() => api('DELETE', `/api/files/${el.dataset.id}`)); return showTask(id, true).then(refresh); }
   if (act === 'dup') return run(async () => {
-    const r = await api('POST', '/api/tasks', { boardId: t.boardId, colId: t.colId, title: `${t.title} (cópia)`.slice(0, 200), description: t.description, priority: t.priority, urgency: t.urgency, start: t.start, due: t.due, tags: t.tags, checklist: t.checklist.map(i => ({ t: i.t, ok: false })) });
+    const r = await api('POST', '/api/tasks', { boardId: t.boardId, colId: t.colId, title: `${t.title} (cópia)`.slice(0, 200), description: t.description, priority: t.priority, requester: t.requester, start: t.start, due: t.due, tags: t.tags, checklist: t.checklist.map(i => ({ t: i.t, ok: false })) });
     await refresh(); location.hash = 'tarefa-' + r.id; toast('Cópia criada sem responsáveis, anexos e comentários.');
   });
   if (act === 'archive') { if (!confirmTwice(el, 'Clique de novo para arquivar')) return; if (await run(() => api('DELETE', `/api/tasks/${id}`))) { closeModal(); refresh(); } return; }
@@ -269,20 +269,26 @@ function newTask(preset = {}) {
   const def = singleBoard()?.id || S.data.boards.find(b => b.team === team)?.id || S.data.boards[0]?.id;
   if (!def) return toast('Crie um quadro antes de cadastrar tarefas.');
   const cols = id => board(+id).columns.map(c => opt(c.id, c.name, preset.colId)).join('');
-  modal(`${head('Nova tarefa')}<form data-m="create" class="stack">${input('n-title', 'Nome da tarefa', preset.title || '', 'text', 'required maxlength="200"')}
-  ${field('Descrição', '<textarea id="n-desc" rows="3" maxlength="10000"></textarea>')}
+  const names = S.data.users.filter(u => u.active).map(u => u.name);
+  modal(`${head('Nova tarefa')}<form data-m="create" class="stack">
+  <p class="muted">Campos com * são obrigatórios.</p>
+  ${input('n-title', 'Nome da tarefa *', preset.title || '', 'text', 'required maxlength="200" placeholder="Ex.: Enviar proposta ao cliente"')}
+  ${field('Descrição da tarefa *', '<textarea id="n-desc" rows="4" maxlength="10000" required placeholder="Explique o que precisa ser feito, com os detalhes necessários."></textarea>')}
+  <div class="fields">${field('Classificação da demanda *', `<select id="n-prio" required>${opt('', 'Escolha…', '')}${opt('baixa', 'Baixa', '')}${opt('media', 'Média', '')}${opt('alta', 'Urgente', '')}</select>`)}
+  ${input('n-due', 'Data de entrega *', preset.due || '', 'date', 'required')}
+  ${field('Quem passou a demanda *', `<input id="n-req" required maxlength="80" list="n-req-list" autocomplete="off" placeholder="Nome de quem pediu"><datalist id="n-req-list">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`)}</div>
+  <div><div class="lbl">Responsável pela tarefa * (de qualquer equipe)</div><div class="pick">${S.data.users.filter(u => u.active).map(u => `<button type="button" data-m="pick" data-id="${u.id}" class="${chosen.has(u.id) ? 'on' : ''}" aria-pressed="${chosen.has(u.id)}">${av(u.id)}${esc(u.name)} <span class="muted">· ${TEAMS[u.team][0]}</span></button>`).join('')}</div></div>
   <div class="fields">${field('Equipe e quadro', `<select id="n-board" data-k="board">${S.data.boards.map(b => opt(b.id, `${TEAMS[b.team][0]} · ${b.name}`, def)).join('')}</select>`)}
-  ${field('Status inicial', `<select id="n-col">${cols(def)}</select>`)}${input('n-due', 'Prazo de entrega', preset.due || '', 'date')}${input('n-start', 'Início', '', 'date')}
-  ${field('Prioridade', `<select id="n-prio">${opts(PRIO, 'media')}</select>`)}${field('Urgência', `<select id="n-urg">${opts(URG, 'normal')}</select>`)}</div>
-  <div><div class="lbl">Responsáveis (de qualquer equipe)</div><div class="pick">${S.data.users.filter(u => u.active).map(u => `<button type="button" data-m="pick" data-id="${u.id}" class="${chosen.has(u.id) ? 'on' : ''}" aria-pressed="${chosen.has(u.id)}">${av(u.id)}${esc(u.name)} <span class="muted">· ${TEAMS[u.team][0]}</span></button>`).join('')}</div></div>
-  ${field('Anexos', '<input type="file" id="n-files" multiple>')}<button class="pri" id="n-send">Criar tarefa</button></form>`, async (act, el) => {
+  ${field('Status inicial', `<select id="n-col">${cols(def)}</select>`)}${input('n-start', 'Início (opcional)', '', 'date')}</div>
+  ${field('Anexos (opcional)', '<input type="file" id="n-files" multiple>')}<button class="pri" id="n-send">Criar tarefa</button></form>`, async (act, el) => {
     if (act === 'change' && el.dataset.k === 'board') $('#n-col').innerHTML = cols(el.value);
     if (act === 'pick') { const u = +el.dataset.id; chosen.has(u) ? chosen.delete(u) : chosen.add(u); el.classList.toggle('on'); el.setAttribute('aria-pressed', chosen.has(u)); }
     if (act === 'create') {
+      if (!chosen.size) return toast('Escolha pelo menos um responsável pela tarefa.');
       $('#n-send').disabled = true;
       const files = [...$('#n-files').files];
       const ok = await run(async () => {
-        const r = await api('POST', '/api/tasks', { boardId: +val('n-board'), colId: val('n-col'), title: val('n-title'), description: val('n-desc'), due: val('n-due'), start: val('n-start'), priority: val('n-prio'), urgency: val('n-urg'), assignees: [...chosen] });
+        const r = await api('POST', '/api/tasks', { boardId: +val('n-board'), colId: val('n-col'), title: val('n-title'), description: val('n-desc'), requester: val('n-req'), due: val('n-due'), start: val('n-start'), priority: val('n-prio'), assignees: [...chosen] });
         closeModal(); toast('Tarefa criada.');
         if (files.length) await uploadFiles(r.id, files);
         await refresh();

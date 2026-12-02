@@ -1,6 +1,6 @@
 export const S = { data: null };
 export const TEAMS = { comercial: ['Comercial', '#8b5cf6'], administrativo: ['Administrativo', '#d97706'], marketing: ['Marketing', '#0e9f6e'] };
-export const PRIO = { '': ['Sem prioridade', '#3a4070'], baixa: ['Baixa', '#2b62c9'], media: ['Média', '#7c2cc0'], alta: ['Alta', '#c2410c'] };
+export const PRIO = { '': ['Sem prioridade', '#3a4070'], baixa: ['Baixa', '#2b62c9'], media: ['Média', '#7c2cc0'], alta: ['Urgente', '#c8102e'] };
 export const URG = { normal: 'Normal', urgente: 'Urgente', imediata: 'Imediata' };
 export const CAT = { pendente: ['Pendente', '#3b82f6'], andamento: ['Em andamento', '#8b5cf6'], concluida: ['Concluída', '#0e9f6e'] };
 export const ROLES = { admin: 'Administrador', gestor: 'Gestor', colaborador: 'Colaborador' };
@@ -77,8 +77,8 @@ export function cardHTML(t) {
   const n = t.checklist.filter(i => i.ok).length, p = page();
   return `<article class="card${t.category === 'concluida' ? ' done' : ''}" draggable="true" tabindex="0" data-a="open" data-id="${t.id}" data-card="${t.id}">
   <div class="chips">${p.kind !== 'equipe' ? `<span class="chip" style="border-left:4px solid ${TEAMS[t.team][1]}">${TEAMS[t.team][0]}</span>` : ''}${t.tags.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>
-  <div class="t">${esc(t.title)}</div>
-  <div class="chips">${t.priority ? `<span class="chip" style="background:${PRIO[t.priority][1]}">${PRIO[t.priority][0]}</span>` : ''}${t.urgency !== 'normal' ? `<span class="chip urg">⚡ ${URG[t.urgency]}</span>` : ''}
+  <div class="t">${esc(t.title)}</div>${t.description ? `<div class="desc">${esc(t.description)}</div>` : ''}${t.requester ? `<div class="req">Pedido por <b>${esc(t.requester)}</b></div>` : ''}
+  <div class="chips">${t.priority ? `<span class="chip" style="background:${PRIO[t.priority][1]}">${PRIO[t.priority][0]}</span>` : ''}
   ${t.due ? `<span class="chip ${isLate(t) ? 'late' : isNear(t) ? 'soon' : t.category === 'concluida' ? 'ok' : ''}">${isLate(t) ? 'Atrasada ' : ''}${fmt(t.due)}</span>` : ''}${t.checklist.length ? `<span class="chip">☑ ${n}/${t.checklist.length}</span>` : ''}${t.commentCount ? `<span class="chip">💬 ${t.commentCount}</span>` : ''}${t.fileCount ? `<span class="chip">📎 ${t.fileCount}</span>` : ''}<span class="avs">${t.assignees.map(av).join('')}</span></div></article>`;
 }
 const quickAdd = key => manager() ? `<form class="add" data-f="quick" data-id="${esc(key)}"><input id="add-${esc(key)}" placeholder="+ Adicionar tarefa (Enter)" aria-label="Nova tarefa" maxlength="200"></form>` : '';
@@ -91,12 +91,12 @@ function vBoard(list) {
 }
 function vList(list) {
   if (!list.length) return '<p class="muted">Nenhuma tarefa com esses filtros.</p>';
-  return `<div class="scroll"><table><thead><tr><th>Tarefa</th><th>Equipe</th><th>Responsáveis</th><th>Status</th><th>Prioridade</th><th>Urgência</th><th>Prazo</th></tr></thead><tbody>${[...list].sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).map(t => {
+  return `<div class="scroll"><table><thead><tr><th>Tarefa</th><th>Equipe</th><th>Responsáveis</th><th>Status</th><th>Classificação</th><th>Quem passou</th><th>Prazo</th></tr></thead><tbody>${[...list].sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).map(t => {
     const b = board(t.boardId), can = manager() || t.assignees.includes(S.data.me.id), m = manager(), i = t.id;
     return `<tr><td><button class="link" data-a="open" data-id="${i}">${esc(t.title)}</button>${isLate(t) ? ' <span class="chip late">Atrasada</span>' : ''}</td><td>${TEAMS[t.team][0]}</td><td><span class="avs" style="margin:0">${t.assignees.map(av).join('') || '<span class="muted">—</span>'}</span></td>
     <td class="cell"><select id="lc${i}" data-c="l-colId" data-id="${i}" style="background:${color(column(t).color)}" aria-label="Status"${can ? '' : ' disabled'}>${b.columns.map(c => opt(c.id, c.name, t.colId)).join('')}</select></td>
     <td class="cell"><select id="lp${i}" data-c="l-priority" data-id="${i}" style="background:${PRIO[t.priority][1]}" aria-label="Prioridade"${m ? '' : ' disabled'}>${opts(PRIO, t.priority)}</select></td>
-    <td><select id="lu${i}" data-c="l-urgency" data-id="${i}" aria-label="Urgência"${m ? '' : ' disabled'}>${opts(URG, t.urgency)}</select></td>
+    <td>${esc(t.requester) || '<span class="muted">—</span>'}</td>
     <td><input type="date" id="ld${i}" data-c="l-due" data-id="${i}" value="${esc(t.due)}" aria-label="Prazo"${m ? '' : ' disabled'}></td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function vCalendar(list) {
@@ -126,7 +126,7 @@ function vSummary(list) {
   const people = S.data.users.map(u => [u.name, open.filter(t => t.assignees.includes(u.id)).length, u.color]).filter(r => r[1]);
   const attention = open.filter(t => isLate(t) || isNear(t)).sort((a, b) => a.due.localeCompare(b.due)).map(t => ({ ...t, overdue: isLate(t) }));
   return `<div class="grid2">${bars('Por status', Object.entries(CAT).map(([k, [n, c]]) => [n, list.filter(t => t.category === k).length, c]))}
-  ${manager() ? bars('Em aberto por pessoa', people) : ''}${bars('Por prioridade', Object.entries(PRIO).map(([k, [n, c]]) => [n, list.filter(t => t.priority === k).length, c]).filter(r => r[1]))}
+  ${manager() ? bars('Em aberto por pessoa', people) : ''}${bars('Por classificação', Object.entries(PRIO).map(([k, [n, c]]) => [n, list.filter(t => t.priority === k).length, c]).filter(r => r[1]))}
   <div class="box"><h3>Atenção agora</h3>${attentionRows(attention.slice(0, 15))}</div></div>`;
 }
 export const VIEWS = { quadro: ['Quadro', vBoard], lista: ['Lista', vList], calendario: ['Calendário', vCalendar], cronograma: ['Cronograma', vTimeline], resumo: ['Resumo', vSummary] };
@@ -152,8 +152,7 @@ export function header() {
   ${p.kind !== 'equipe' ? sel('team', 'Todas as equipes', opts(TEAMS, f.team)) : ''}
   ${m && ['geral', 'equipe'].includes(p.kind) ? sel('who', 'Todos os responsáveis', S.data.users.map(u => opt(u.id, u.name, f.who)).join('')) : ''}
   ${sel('due', 'Qualquer prazo', opts({ hoje: 'Vence hoje', semana: 'Próximos 7 dias', vencidos: 'Prazo já passou', sem: 'Sem prazo' }, f.due))}
-  ${sel('priority', 'Todas as prioridades', opts({ alta: 'Alta', media: 'Média', baixa: 'Baixa', nenhuma: 'Sem prioridade' }, f.priority))}
-  ${sel('urgency', 'Qualquer urgência', opts(URG, f.urgency))}
+  ${sel('priority', 'Toda classificação', opts({ alta: 'Alta', media: 'Média', baixa: 'Baixa', nenhuma: 'Sem prioridade' }, f.priority))}
   ${sel('status', 'Todos os status', opts({ pendente: 'Pendentes', andamento: 'Em andamento', concluida: 'Concluídas', atrasada: 'Atrasadas', proxima: 'Perto do vencimento' }, f.status))}
   <a class="btn" href="/api/export.csv" download>Exportar CSV</a></div></div>` : '<div style="height:10px"></div>'}`;
 }
