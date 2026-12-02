@@ -130,6 +130,7 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
   });
   route('DELETE', '/api/tasks/:id', ({ user, id }) => { T.setArchived(db, user, id, true); return { ok: true }; });
   route('POST', '/api/tasks/:id/restore', ({ user, id }) => { T.setArchived(db, user, id, false); return { ok: true }; });
+  route('POST', '/api/tasks/:id/review', async ({ user, req, id }) => { T.reviewTask(ctx, user, id, await bodyJson(req)); return { ok: true }; });
   route('GET', '/api/archived', ({ user }) => { U.requireManager(user); return T.listTasks(db, user, { archived: true }); });
   route('POST', '/api/tasks/:id/comments', async ({ user, req, id }) => ({ id: T.addComment(ctx, user, id, await bodyJson(req)) }));
   route('POST', '/api/tasks/:id/files', async ({ user, req, id, query }) => ({ id: await F.upload(ctx, user, id, req, { name: query.name, commentId: Number(query.comment) || null }) }));

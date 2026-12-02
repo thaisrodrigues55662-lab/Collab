@@ -23,6 +23,7 @@ export const manager = () => S.data.me.role !== 'colaborador';
 export const admin = () => S.data.me.role === 'admin';
 export const user = id => S.data.users.find(u => u.id === id);
 export const userName = id => user(id)?.name || 'Sistema';
+export const isReview = c => Boolean(c && (c.review || /revis/i.test(c.name || '')));
 export const board = id => S.data.boards.find(b => b.id === id);
 export const column = t => board(t.boardId)?.columns.find(c => c.id === t.colId) || { name: '', color: '#5b6090' };
 export const isLate = t => t.category !== 'concluida' && t.due && t.due < S.data.today;
@@ -79,7 +80,7 @@ export function cardHTML(t) {
   <div class="chips">${p.kind !== 'equipe' ? `<span class="chip" style="border-left:4px solid ${TEAMS[t.team][1]}">${TEAMS[t.team][0]}</span>` : ''}${t.tags.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>
   <div class="t">${esc(t.title)}</div>${t.description ? `<div class="desc">${esc(t.description)}</div>` : ''}${t.requester ? `<div class="req">Pedido por <b>${esc(t.requester)}</b></div>` : ''}
   <div class="chips">${t.priority ? `<span class="chip" style="background:${PRIO[t.priority][1]}">${PRIO[t.priority][0]}</span>` : ''}
-  ${t.due ? `<span class="chip ${isLate(t) ? 'late' : isNear(t) ? 'soon' : t.category === 'concluida' ? 'ok' : ''}">${isLate(t) ? 'Atrasada ' : ''}${fmt(t.due)}</span>` : ''}${t.checklist.length ? `<span class="chip">☑ ${n}/${t.checklist.length}</span>` : ''}${t.commentCount ? `<span class="chip">💬 ${t.commentCount}</span>` : ''}${t.fileCount ? `<span class="chip">📎 ${t.fileCount}</span>` : ''}<span class="avs">${t.assignees.map(av).join('')}</span></div></article>`;
+  ${isReview(board(t.boardId)?.columns.find(c => c.id === t.colId)) ? '<span class="chip rev">⏳ Aguardando revisão</span>' : ''}${t.due ? `<span class="chip ${isLate(t) ? 'late' : isNear(t) ? 'soon' : t.category === 'concluida' ? 'ok' : ''}">${isLate(t) ? 'Atrasada ' : ''}${fmt(t.due)}</span>` : ''}${t.checklist.length ? `<span class="chip">☑ ${n}/${t.checklist.length}</span>` : ''}${t.commentCount ? `<span class="chip">💬 ${t.commentCount}</span>` : ''}${t.fileCount ? `<span class="chip">📎 ${t.fileCount}</span>` : ''}<span class="avs">${t.assignees.map(av).join('')}</span></div></article>`;
 }
 const quickAdd = key => manager() ? `<form class="add" data-f="quick" data-id="${esc(key)}"><input id="add-${esc(key)}" placeholder="+ Adicionar tarefa (Enter)" aria-label="Nova tarefa" maxlength="200"></form>` : '';
 export const singleBoard = () => { const p = page(); if (p.kind !== 'equipe') return null; return board(UI.board[p.team]) || null; };

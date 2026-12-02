@@ -1,17 +1,17 @@
 import crypto from 'node:crypto';
-import { fail, text, oneOf, isDate, json, brDate, localDate, TEAMS, TEAM_NAMES, PRIORITIES, URGENCIES, CATEGORIES, COLORS } from './util.js';
+import { fail, text, oneOf, isDate, json, brDate, localDate, TEAMS, TEAM_NAMES, isReviewCol, PRIORITIES, URGENCIES, CATEGORIES, COLORS } from './util.js';
 import { isManager, requireManager } from './users.js';
-import { notifyAssigned, notifyDue, notifyComment, addNotice } from './notify.js';
+import { notifyAssigned, notifyDue, notifyComment, notifyReview, addNotice } from './notify.js';
 
 export const TEMPLATES = {
-  Projeto: [['A fazer', 'pendente'], ['Em andamento', 'andamento'], ['Em revisão', 'andamento'], ['Concluído', 'concluida']],
+  Projeto: [['A fazer', 'pendente'], ['Em andamento', 'andamento'], ['Em revisão', 'andamento', true], ['Concluído', 'concluida']],
   Vendas: [['Novos contatos', 'pendente'], ['Em conversa', 'andamento'], ['Proposta enviada', 'andamento'], ['Fechado', 'concluida']],
-  Marketing: [['Ideias', 'pendente'], ['Produção', 'andamento'], ['Aprovação', 'andamento'], ['Publicado', 'concluida']],
+  Marketing: [['Ideias', 'pendente'], ['Produção', 'andamento'], ['Em revisão', 'andamento', true], ['Publicado', 'concluida']],
   'Em branco': [['A fazer', 'pendente'], ['Concluído', 'concluida']]
 };
 const newId = () => crypto.randomBytes(6).toString('hex');
-export const templateColumns = name => (TEMPLATES[name] || TEMPLATES.Projeto).map(([n, category], i) =>
-  ({ id: newId(), name: n, category, color: category === 'concluida' ? '#0b7a55' : COLORS[i % 4], autoPriority: '', autoAssignee: null }));
+export const templateColumns = name => (TEMPLATES[name] || TEMPLATES.Projeto).map(([n, category, review], i) =>
+  ({ id: newId(), name: n, category, review: Boolean(review), color: category === 'concluida' ? '#0b7a55' : COLORS[i % 4], autoPriority: '', autoAssignee: null }));
 
 export const event = (db, taskId, userId, type, message, at = Date.now()) =>
   db.run('INSERT INTO events(task_id,user_id,at,type,text) VALUES(?,?,?,?,?)', taskId, userId, at, type, message);
@@ -206,11 +206,54 @@ export function updateTask(ctx, actor, id, body) {
     const after = taskOut(db.get('SELECT * FROM tasks WHERE id=?', id), board, people(db, id));
     for (const u of added) notifyAssigned(ctx, u, after, actor);
     if (after.due !== old.due) for (const u of after.assignees) if (!added.includes(u)) notifyDue(ctx, u, after, old.due, actor);
+    if (moved && isReviewCol(column) && !isReviewCol(columnOf(a.board, old.colId))) notifyReviewers(ctx, after, board, actor);
     if (after.category !== old.category) {
       // Quem criou a tarefa acompanha a conclusão feita por outra pessoa.
       if (after.category === 'concluida' && after.createdBy !== actor.id) addNotice(db, after.createdBy, id, 'status', `${actor.name} concluiu: ${after.title}`);
       if (after.category === 'concluida') db.run("UPDATE outbox SET status='cancelada',error='Tarefa concluída',updated_at=? WHERE task_id=? AND kind IN ('lembrete','atraso') AND status='pendente'", Date.now(), id);
     }
+  });
+}
+
+/** Gestores que devem revisar: quem criou a tarefa (se for gestor); senão os gestores da equipe do quadro; senão qualquer gestor. */
+function reviewers(db, task, board, actor) {
+  const mgr = db.all("SELECT * FROM users WHERE active=1 AND role IN ('admin','gestor')").filter(u => u.id !== actor.id);
+  const creator = mgr.find(u => u.id === task.createdBy);
+  if (creator) return [creator.id];
+  const team = mgr.filter(u => u.team === board.team);
+  return (team.length ? team : mgr).map(u => u.id);
+}
+function notifyReviewers(ctx, task, board, actor) {
+  for (const u of reviewers(ctx.db, task, board, actor)) notifyReview(ctx, u, task, actor, 'revisao');
+}
+
+/** Decisão do gestor sobre uma tarefa em revisão: aprovar (vai para concluída) ou pedir ajustes (volta para andamento, com mensagem). */
+export function reviewTask(ctx, actor, id, body) {
+  requireManager(actor);
+  const { db } = ctx;
+  return db.tx(() => {
+    const a = access(db, actor, id);
+    if (!isReviewCol(columnOf(a.board, a.task.colId))) fail(400, 'Esta tarefa não está aguardando revisão.');
+    const action = oneOf(body.action, ['aprovar', 'ajustes'], 'Decisão');
+    const message = text(body.message, 5000, 'Mensagem', { required: action === 'ajustes' });
+    const target = action === 'aprovar' ? a.board.columns.find(c => c.category === 'concluida')
+      : a.board.columns.find(c => c.category === 'andamento' && !isReviewCol(c)) || a.board.columns.find(c => c.category === 'pendente');
+    if (!target) fail(400, 'O quadro não tem uma coluna de destino.');
+    const now = Date.now();
+    const last = db.get('SELECT MAX(pos) p FROM tasks WHERE board_id=? AND col_id=?', a.board.id, target.id)?.p;
+    db.run('UPDATE tasks SET col_id=?,pos=?,completed_at=?,updated_at=? WHERE id=?', target.id, (last ?? 0) + 1000, action === 'aprovar' ? now : null, now, id);
+    logStatus(db, id, target.category, a.task.due, now);
+    const label = action === 'aprovar' ? 'aprovou' : 'pediu ajustes em';
+    event(db, id, actor.id, 'revisao', `${actor.name} ${label} a tarefa${message ? `: “${message}”` : '.'} Status: ${columnOf(a.board, a.task.colId).name} → ${target.name}.`);
+    if (message) {
+      db.run('INSERT INTO comments(task_id,parent_id,user_id,body,important,mentions,created_at) VALUES(?,?,?,?,?,?,?)',
+        id, null, actor.id, `${action === 'aprovar' ? '✅ Aprovado' : '🔁 Ajustes solicitados'}: ${message}`, action === 'ajustes' ? 1 : 0, '[]', now);
+    }
+    const kind = action === 'aprovar' ? 'aprovacao' : 'ajustes';
+    const targets = new Set([...a.task.assignees, ...(a.task.createdBy !== actor.id ? [a.task.createdBy] : [])]);
+    for (const u of targets) notifyReview(ctx, u, a.task, actor, kind, message);
+    db.run("UPDATE outbox SET status='cancelada',error='Revisão concluída',updated_at=? WHERE task_id=? AND kind='revisao' AND status='pendente'", now, id);
+    if (action === 'aprovar') db.run("UPDATE outbox SET status='cancelada',error='Tarefa concluída',updated_at=? WHERE task_id=? AND kind IN ('lembrete','atraso') AND status='pendente'", now, id);
   });
 }
 
@@ -275,7 +318,7 @@ function columnsInput(db, value) {
     let id = typeof c.id === 'string' && /^[\w-]{1,40}$/.test(c.id) ? c.id : newId();
     if (seen.has(id)) fail(400, 'Colunas repetidas.'); seen.add(id);
     return { id, name: text(c.name, 60, 'Nome da coluna', { required: true }), category: oneOf(c.category, Object.keys(CATEGORIES), 'Tipo da coluna'),
-      color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : COLORS[0], autoPriority: oneOf(c.autoPriority || '', Object.keys(PRIORITIES), 'Automação de prioridade'),
+      color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : COLORS[0], review: Boolean(c.review), autoPriority: oneOf(c.autoPriority || '', Object.keys(PRIORITIES), 'Automação de prioridade'),
       autoAssignee: c.autoAssignee && db.get('SELECT 1 FROM users WHERE id=?', Number(c.autoAssignee)) ? Number(c.autoAssignee) : null };
   });
   if (!cols.some(c => c.category === 'concluida') || !cols.some(c => c.category !== 'concluida')) fail(400, 'Mantenha ao menos uma coluna em aberto e uma de concluídas.');

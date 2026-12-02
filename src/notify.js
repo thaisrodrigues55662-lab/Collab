@@ -52,4 +52,12 @@ export function notifyComment(ctx, userId, task, actor, body, { mentioned, impor
   enqueue(ctx, { user, taskId: task.id, kind: type, template: 'collab_atualizacao', dedupe: `comentario:${commentId}:${userId}`,
     params: [[first(user), 40], [task.title, 150], [actor.name, 60], [body, 200], [taskLink(ctx.cfg, task.id), 200]] });
 }
+/** Avisos do fluxo de revisão: 'revisao' (aguardando o gestor), 'ajustes' e 'aprovacao' (resposta ao time). */
+export function notifyReview(ctx, userId, task, actor, kind, body = '') {
+  const user = activeUser(ctx.db, userId); if (!user || userId === actor.id) return;
+  const text = { revisao: `${actor.name} enviou para revisão: ${task.title}`, ajustes: `${actor.name} pediu ajustes em ${task.title}`, aprovacao: `${actor.name} aprovou ${task.title}` }[kind];
+  addNotice(ctx.db, userId, task.id, kind, text);
+  enqueue(ctx, { user, taskId: task.id, kind, template: 'collab_atualizacao', dedupe: `${kind}:${task.id}:${userId}:${Date.now()}`,
+    params: [[first(user), 40], [task.title, 150], [actor.name, 60], [body || (kind === 'revisao' ? 'Aguardando a sua revisão.' : 'Sem mensagem.'), 200], [taskLink(ctx.cfg, task.id), 200]] });
+}
 const activeUser = (db, id) => db.get('SELECT * FROM users WHERE id=? AND active=1', id);

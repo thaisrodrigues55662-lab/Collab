@@ -36,3 +36,5 @@ export const oneOf = (value, list, label) => list.includes(value) ? value : fail
 export const json = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
 
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+export const isReviewCol = c => Boolean(c && (c.review || /revis/i.test(c.name || '')));

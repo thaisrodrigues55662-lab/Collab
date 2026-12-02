@@ -418,3 +418,44 @@ test('avisos de tarefa também saem por e-mail e respeitam a configuração', as
     assert.ok(list.some(i => i.channel === 'email' && i.status === 'enviada'));
   } finally { await s.stop(); }
 });
+
+test('revisão: avisa o gestor, aprova ou pede ajustes e avisa a equipe', async () => {
+  const sent = [];
+  const fetchImpl = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response('{}', { status: 201 }); };
+  const s = await start({ BREVO_API_KEY: 'k', MAIL_FROM: 'a@b.com' }, { fetchImpl });
+  try {
+    const caio = await s.person('Caio Marketing', 'marketing');
+    const gina = await s.person('Gina Gestora', 'marketing', 'gestor');
+    const st = ok(await s.admin('GET', '/api/state'));
+    const b = boardOf(st, 'marketing');
+    const rev = b.columns.find(c => /revis/i.test(c.name)), prod = b.columns.find(c => c.name === 'Produção'), pub = b.columns.find(c => c.category === 'concluida');
+    assert.ok(rev && rev.review);
+    const { id } = ok(await gina('POST', '/api/tasks', { boardId: b.id, title: 'Post do Instagram', assignees: [caio.id], due: addDays(today(), 3) }));
+    // não está em revisão ainda
+    assert.equal((await gina('POST', `/api/tasks/${id}/review`, { action: 'aprovar' })).status, 400);
+    ok(await caio('PATCH', `/api/tasks/${id}`, { colId: rev.id }));
+    await s.app.flush();
+    let ginaNotices = ok(await gina('GET', '/api/state')).notices || [];
+    assert.ok(ginaNotices.some(n => n.type === 'revisao' && n.taskId === id), 'gestora avisada');
+    assert.ok(sent.some(m => m.to?.[0]?.email === 'gina@t.com' && /Aguardando sua revisão/.test(m.subject)));
+    // colaborador não decide
+    assert.equal((await caio('POST', `/api/tasks/${id}/review`, { action: 'aprovar' })).status, 403);
+    // ajustes exigem mensagem
+    assert.equal((await gina('POST', `/api/tasks/${id}/review`, { action: 'ajustes' })).status, 400);
+    ok(await gina('POST', `/api/tasks/${id}/review`, { action: 'ajustes', message: 'Trocar a imagem' }));
+    await s.app.flush();
+    let d = ok(await gina('GET', `/api/tasks/${id}`));
+    assert.equal(d.task.colId, prod.id);
+    assert.ok(d.comments.some(c => /Trocar a imagem/.test(c.body)));
+    assert.ok(sent.some(m => m.to?.[0]?.email === 'caio@t.com' && /Ajustes solicitados/.test(m.subject)));
+    // reenvia e aprova
+    ok(await caio('PATCH', `/api/tasks/${id}`, { colId: rev.id }));
+    ok(await gina('POST', `/api/tasks/${id}/review`, { action: 'aprovar' }));
+    await s.app.flush();
+    d = ok(await gina('GET', `/api/tasks/${id}`));
+    assert.equal(d.task.colId, pub.id);
+    assert.ok(d.task.completedAt);
+    assert.ok(sent.some(m => m.to?.[0]?.email === 'caio@t.com' && /Tarefa aprovada/.test(m.subject)));
+    assert.ok(d.events.some(e => e.type === 'revisao'));
+  } finally { await s.stop(); }
+});

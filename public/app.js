@@ -1,4 +1,4 @@
-import { S, UI, TEAMS, PRIO, URG, CAT, ROLES, $, esc, color, opt, opts, iso, addDays, fmt, fmtFull, when, size, manager, admin, user, userName, board, av, page, isTaskPage, header, taskArea, singleBoard, bars, attentionRows } from './views.js';
+import { S, UI, TEAMS, PRIO, URG, CAT, ROLES, $, esc, color, opt, opts, iso, addDays, fmt, fmtFull, when, size, manager, admin, user, userName, board, isReview, av, page, isTaskPage, header, taskArea, singleBoard, bars, attentionRows } from './views.js';
 
 const root = $('#root'), O = $('#overlay'), O2 = $('#overlay2');
 let modalHandler = null, openTask = null, events = null, mailOn = false, inviteToken = '';
@@ -128,7 +128,11 @@ function drawTask() {
   const b = data.board;
   const boards = S.data.boards.some(x => x.id === b.id) ? S.data.boards : [...S.data.boards, b];
   let body = '';
-  if (tab === 'detalhes') body = `<div class="fields">
+  const inReview = !t.archived && isReview(b.columns.find(c => c.id === t.colId));
+  const reviewBox = inReview ? (manager() ? `<div class="note review"><b>⏳ Esta tarefa está aguardando a sua revisão.</b>
+    <textarea id="rv-msg" rows="3" maxlength="5000" placeholder="Se precisar de ajustes, descreva aqui o que deve ser corrigido…"></textarea>
+    <div class="row"><button class="danger" data-m="rv-adj">Pedir ajustes</button><span class="sp"></span><button class="pri" data-m="rv-ok">Aprovar</button></div></div>` : '<div class="note review">⏳ Enviada para revisão. O gestor vai aprovar ou pedir ajustes.</div>') : '';
+  if (tab === 'detalhes') body = reviewBox + `<div class="fields">
     ${field('Status', `<select id="t-colId" data-k="colId"${dis(progress)}>${b.columns.map(c => opt(c.id, `${c.name}`, t.colId)).join('')}</select>`)}
     ${field('Classificação da demanda', `<select id="t-priority" data-k="priority"${dis(edit)}>${opts(Object.fromEntries(Object.entries(PRIO).filter(([k]) => k || t.priority === '')), t.priority)}</select>`)}
     ${field('Prazo de entrega', `<input type="date" id="t-due" data-k="due" value="${esc(t.due)}"${dis(edit)}>`)}
@@ -237,6 +241,14 @@ async function taskAction(act, el) {
   }
   if (act === 'view') return viewFile(data.files.find(f => f.id === +el.dataset.id));
   if (act === 'delfile') { if (!confirmTwice(el, 'Confirmar remoção')) return; await run(() => api('DELETE', `/api/files/${el.dataset.id}`)); return showTask(id, true).then(refresh); }
+  if (act === 'rv-ok' || act === 'rv-adj') {
+    const message = val('rv-msg');
+    if (act === 'rv-adj' && !message) { toast('Escreva o que precisa ser ajustado.'); document.getElementById('rv-msg')?.focus(); return; }
+    if (await run(() => api('POST', `/api/tasks/${id}/review`, { action: act === 'rv-ok' ? 'aprovar' : 'ajustes', message }))) {
+      toast(act === 'rv-ok' ? 'Tarefa aprovada e concluída.' : 'Ajustes enviados para a equipe.'); await showTask(id, true); refresh();
+    }
+    return;
+  }
   if (act === 'dup') return run(async () => {
     const r = await api('POST', '/api/tasks', { boardId: t.boardId, colId: t.colId, title: `${t.title} (cópia)`.slice(0, 200), description: t.description, priority: t.priority, requester: t.requester, start: t.start, due: t.due, tags: t.tags, checklist: t.checklist.map(i => ({ t: i.t, ok: false })) });
     await refresh(); location.hash = 'tarefa-' + r.id; toast('Cópia criada sem responsáveis, anexos e comentários.');
@@ -309,10 +321,11 @@ function newBoard() {
 function boardConfig(boardId) {
   const original = board(boardId);
   const b = structuredClone(original);
-  const read = () => { b.name = val('b-name'); b.team = val('b-team'); b.columns.forEach((c, i) => Object.assign(c, { name: val(`k-name${i}`), category: val(`k-cat${i}`), color: val(`k-color${i}`), autoPriority: val(`k-prio${i}`), autoAssignee: +val(`k-who${i}`) || null })); };
+  const read = () => { b.name = val('b-name'); b.team = val('b-team'); b.columns.forEach((c, i) => Object.assign(c, { name: val(`k-name${i}`), category: val(`k-cat${i}`), review: document.getElementById(`k-rev${i}`)?.checked || false, color: val(`k-color${i}`), autoPriority: val(`k-prio${i}`), autoAssignee: +val(`k-who${i}`) || null })); };
   const draw = () => modal(`${head('Configurar quadro')}<div class="fields">${input('b-name', 'Nome do quadro', b.name, 'text', 'maxlength="80"')}${field('Equipe', `<select id="b-team">${opts(TEAMS, b.team)}</select>`)}</div>
     <p class="muted">As automações valem quando uma tarefa entra na coluna.</p>${b.columns.map((c, i) => `<div class="colrow">${input(`k-name${i}`, 'Coluna', c.name, 'text', 'maxlength="60"')}
     ${field('Conta como', `<select id="k-cat${i}">${opts(CAT, c.category)}</select>`)}${field('Cor', `<select id="k-color${i}">${[['#6d28d9', 'Roxo'], ['#c0149f', 'Magenta'], ['#d9153f', 'Vermelho'], ['#c2580a', 'Laranja'], ['#0b7a55', 'Verde'], ['#1d63d8', 'Azul'], ['#5b6090', 'Cinza']].map(([v, n]) => opt(v, n, c.color)).join('')}</select>`)}
+    <label class="li"><input type="checkbox" id="k-rev${i}"${isReview(c) ? ' checked' : ''}> Coluna de revisão (avisa o gestor e libera Aprovar / Pedir ajustes)</label>
     ${field('Definir prioridade', `<select id="k-prio${i}">${opt('', 'Não alterar', c.autoPriority)}${['baixa', 'media', 'alta'].map(k => opt(k, PRIO[k][0], c.autoPriority)).join('')}</select>`)}
     ${field('Atribuir a', `<select id="k-who${i}">${opt('', 'Ninguém', c.autoAssignee)}${S.data.users.filter(u => u.active).map(u => opt(u.id, u.name, c.autoAssignee)).join('')}</select>`)}
     <div class="row"><button data-m="up" data-id="${i}" aria-label="Mover para a esquerda"${i ? '' : ' disabled'}>←</button><button data-m="down" data-id="${i}" aria-label="Mover para a direita"${i < b.columns.length - 1 ? '' : ' disabled'}>→</button><button class="danger" data-m="delcol" data-id="${i}">Excluir</button></div></div>`).join('')}
@@ -386,7 +399,7 @@ function drawDash(view) {
 }
 const summaryTable = (rows, people) => `<div class="scroll"><table><thead><tr><th>${people ? 'Colaborador' : 'Equipe'}</th><th>${people ? 'Atribuídas' : 'Total'}</th><th>Pendentes</th><th>Em andamento</th><th>Concluídas</th><th>Atrasadas</th><th>Perto do vencimento</th><th>Conclusão</th></tr></thead><tbody>${rows.map(r => `<tr><td>${people ? `<button class="link" data-a="dashuser" data-id="${r.id}">${esc(r.name)}</button>` : esc(r.name)}</td><td>${r.total}</td><td>${r.pendente}</td><td>${r.andamento}</td><td>${r.concluida}</td><td>${r.atrasada}</td><td>${r.proxima}</td><td>${r.percent}%</td></tr>`).join('')}</tbody></table></div>`;
 
-const KINDS = { atribuicao: 'Nova tarefa', prazo: 'Prazo alterado', comentario: 'Comentário', mencao: 'Menção', lembrete: 'Lembrete', atraso: 'Atraso' };
+const KINDS = { atribuicao: 'Nova tarefa', prazo: 'Prazo alterado', comentario: 'Comentário', mencao: 'Menção', revisao: 'Aguardando revisão', ajustes: 'Ajustes pedidos', aprovacao: 'Aprovada', lembrete: 'Lembrete', atraso: 'Atraso' };
 const WA = { pendente: 'Na fila', enviando: 'Enviando', enviada: 'Enviada', entregue: 'Entregue', lida: 'Lida', falhou: 'Falhou', cancelada: 'Cancelada', sem_consentimento: 'Sem autorização', nao_configurado: 'Não configurado' };
 async function whatsappPage(view) {
   await run(async () => {

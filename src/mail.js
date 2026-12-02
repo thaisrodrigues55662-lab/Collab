@@ -59,7 +59,9 @@ export function noticeMail(o, company) {
     table = rows(['Tarefa', title], ['Prazo anterior', oldDue], ['Novo prazo', newDue], ['Alterado por', who]);
   } else if (o.template === 'collab_atualizacao') {
     const [, title, who, body, url] = p; link = url;
-    subject = `${o.kind === 'mencao' ? 'Você foi mencionado' : 'Novo comentário'}: ${title}`; intro = 'Há uma nova atualização em uma demanda.';
+    const K = { mencao: ['Você foi mencionado', 'Você foi mencionado em uma demanda.'], revisao: ['Aguardando sua revisão', 'Uma tarefa foi enviada e está aguardando a sua revisão.'],
+      ajustes: ['Ajustes solicitados', 'O gestor pediu ajustes nesta tarefa. Veja a mensagem abaixo.'], aprovacao: ['Tarefa aprovada', 'Boa notícia: a tarefa foi aprovada.'] }[o.kind] || ['Novo comentário', 'Há uma nova atualização em uma demanda.'];
+    subject = `${K[0]}: ${title}`; intro = K[1];
     table = rows(['Tarefa', title], ['Enviada por', who], ['Mensagem', body]);
   } else {
     const [, situation, title, due, status, url] = p; link = url;
