@@ -1,0 +1,326 @@
+import crypto from 'node:crypto';
+import { fail, text, oneOf, isDate, json, brDate, localDate, TEAMS, TEAM_NAMES, PRIORITIES, URGENCIES, CATEGORIES, COLORS } from './util.js';
+import { isManager, requireManager } from './users.js';
+import { notifyAssigned, notifyDue, notifyComment, addNotice } from './notify.js';
+
+export const TEMPLATES = {
+  Projeto: [['A fazer', 'pendente'], ['Em andamento', 'andamento'], ['Em revisão', 'andamento'], ['Concluído', 'concluida']],
+  Vendas: [['Novos contatos', 'pendente'], ['Em conversa', 'andamento'], ['Proposta enviada', 'andamento'], ['Fechado', 'concluida']],
+  Marketing: [['Ideias', 'pendente'], ['Produção', 'andamento'], ['Aprovação', 'andamento'], ['Publicado', 'concluida']],
+  'Em branco': [['A fazer', 'pendente'], ['Concluído', 'concluida']]
+};
+const newId = () => crypto.randomBytes(6).toString('hex');
+export const templateColumns = name => (TEMPLATES[name] || TEMPLATES.Projeto).map(([n, category], i) =>
+  ({ id: newId(), name: n, category, color: category === 'concluida' ? '#0b7a55' : COLORS[i % 4], autoPriority: '', autoAssignee: null }));
+
+export const event = (db, taskId, userId, type, message, at = Date.now()) =>
+  db.run('INSERT INTO events(task_id,user_id,at,type,text) VALUES(?,?,?,?,?)', taskId, userId, at, type, message);
+const logStatus = (db, taskId, category, due, at = Date.now()) =>
+  db.run('INSERT INTO status_log(task_id,at,category,due) VALUES(?,?,?,?)', taskId, at, category, due);
+
+export function ensureTeamBoards(db) {
+  for (const team of TEAMS) if (!db.get('SELECT 1 FROM boards WHERE team=? AND archived_at IS NULL', team))
+    db.run('INSERT INTO boards(team,name,columns,created_at) VALUES(?,?,?,?)', team, `Demandas ${TEAM_NAMES[team]}`,
+      JSON.stringify(templateColumns(team === 'comercial' ? 'Vendas' : team === 'marketing' ? 'Marketing' : 'Projeto')), Date.now());
+}
+export const boardOut = b => ({ id: b.id, team: b.team, name: b.name, columns: json(b.columns, []) });
+const getBoard = (db, id) => { const b = db.get('SELECT * FROM boards WHERE id=? AND archived_at IS NULL', id); return b ? boardOut(b) : fail(404, 'Quadro não encontrado.'); };
+const columnOf = (board, id) => board.columns.find(c => c.id === id) || board.columns[0];
+
+const people = (db, taskId) => db.all('SELECT user_id,kind FROM task_users WHERE task_id=?', taskId);
+export function taskOut(t, board, links) {
+  const column = columnOf(board, t.col_id);
+  return { id: t.id, boardId: t.board_id, team: board.team, colId: column.id, category: column.category, title: t.title, description: t.description,
+    priority: t.priority, urgency: t.urgency, start: t.start, due: t.due, tags: json(t.tags, []), checklist: json(t.checklist, []), pos: t.pos,
+    createdBy: t.created_by, createdAt: t.created_at, updatedAt: t.updated_at, completedAt: t.completed_at, archived: Boolean(t.archived_at),
+    assignees: links.filter(l => l.kind === 'responsavel').map(l => l.user_id), participants: links.filter(l => l.kind === 'participante').map(l => l.user_id) };
+}
+/** Carrega a tarefa somente se a pessoa puder vê-la. Sem acesso responde 404. */
+export function access(db, user, id, { archived = false } = {}) {
+  const t = db.get('SELECT * FROM tasks WHERE id=?', id);
+  const links = t ? people(db, id) : [];
+  const mine = links.find(l => l.user_id === user.id);
+  const manager = isManager(user);
+  if (!t || (!manager && (!mine || t.archived_at)) || (t.archived_at && !archived)) fail(404, 'Tarefa não encontrada ou sem acesso.');
+  const board = boardOut(db.get('SELECT * FROM boards WHERE id=?', t.board_id));
+  return { row: t, board, task: taskOut(t, board, links), manager, responsible: manager || mine?.kind === 'responsavel' };
+}
+export function listTasks(db, user, { archived = false } = {}) {
+  const manager = isManager(user);
+  const where = archived && manager ? 'archived_at IS NOT NULL' : 'archived_at IS NULL';
+  const rows = manager ? db.all(`SELECT * FROM tasks WHERE ${where} ORDER BY pos`)
+    : db.all(`SELECT t.* FROM tasks t JOIN task_users u ON u.task_id=t.id AND u.user_id=? WHERE t.${where} ORDER BY t.pos`, user.id);
+  const boards = new Map(db.all('SELECT * FROM boards').map(b => [b.id, boardOut(b)]));
+  const links = new Map();
+  for (const l of db.all('SELECT * FROM task_users')) { if (!links.has(l.task_id)) links.set(l.task_id, []); links.get(l.task_id).push(l); }
+  const counts = new Map();
+  for (const r of db.all('SELECT task_id, COUNT(*) n FROM comments GROUP BY task_id')) counts.set(r.task_id, { comments: r.n, files: 0 });
+  for (const r of db.all('SELECT task_id, COUNT(*) n FROM files WHERE removed_at IS NULL GROUP BY task_id')) counts.set(r.task_id, { comments: 0, ...counts.get(r.task_id), files: r.n });
+  return rows.map(t => ({ ...taskOut(t, boards.get(t.board_id), links.get(t.id) || []), commentCount: counts.get(t.id)?.comments || 0, fileCount: counts.get(t.id)?.files || 0 }));
+}
+
+function userIds(db, value, label) {
+  if (!Array.isArray(value) || value.length > 50) fail(400, `${label}: lista inválida.`);
+  const ids = [...new Set(value.map(Number))];
+  for (const id of ids) if (!db.get('SELECT 1 FROM users WHERE id=? AND active=1', id)) fail(400, `${label}: pessoa não encontrada ou desativada.`);
+  return ids;
+}
+const names = (db, ids) => ids.map(id => db.get('SELECT name FROM users WHERE id=?', id)?.name).filter(Boolean).join(', ') || 'ninguém';
+
+function fields(body) {
+  const out = {};
+  if (body.title !== undefined) out.title = text(body.title, 200, 'Nome da tarefa', { required: true });
+  if (body.description !== undefined) out.description = text(body.description, 10000, 'Descrição');
+  if (body.priority !== undefined) out.priority = oneOf(body.priority, Object.keys(PRIORITIES), 'Prioridade');
+  if (body.urgency !== undefined) out.urgency = oneOf(body.urgency, Object.keys(URGENCIES), 'Urgência');
+  for (const [k, label] of [['start', 'Início'], ['due', 'Prazo']]) if (body[k] !== undefined) out[k] = body[k] === '' || isDate(body[k]) ? body[k] : fail(400, `${label}: data inválida.`);
+  if (body.tags !== undefined) {
+    if (!Array.isArray(body.tags)) fail(400, 'Etiquetas inválidas.');
+    out.tags = JSON.stringify(body.tags.slice(0, 10).map(t => text(t, 30, 'Etiqueta')).filter(Boolean));
+  }
+  if (body.checklist !== undefined) {
+    if (!Array.isArray(body.checklist) || body.checklist.length > 100) fail(400, 'Checklist inválida.');
+    out.checklist = JSON.stringify(body.checklist.map(i => ({ t: text(i?.t, 200, 'Item', { required: true }), ok: Boolean(i?.ok) })));
+  }
+  return out;
+}
+
+export function createTask(ctx, actor, body) {
+  requireManager(actor);
+  const { db } = ctx;
+  return db.tx(() => {
+    const board = getBoard(db, Number(body.boardId));
+    const column = columnOf(board, body.colId);
+    const f = { description: '', priority: '', urgency: 'normal', start: '', due: '', tags: '[]', checklist: '[]', ...fields({ ...body, title: body.title ?? '' }) };
+    if (f.start && f.due && f.start > f.due) fail(400, 'O início não pode ser depois do prazo.');
+    let assignees = userIds(db, body.assignees || [], 'Responsáveis');
+    if (column.autoPriority) f.priority = column.autoPriority;
+    if (column.autoAssignee && !assignees.includes(column.autoAssignee) && db.get('SELECT 1 FROM users WHERE id=? AND active=1', column.autoAssignee)) assignees.push(column.autoAssignee);
+    const now = Date.now();
+    const id = Number(db.run(`INSERT INTO tasks(board_id,col_id,title,description,priority,urgency,start,due,tags,checklist,pos,created_by,created_at,updated_at,completed_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, board.id, column.id, f.title, f.description, f.priority, f.urgency, f.start, f.due, f.tags, f.checklist, now, actor.id, now, now,
+      column.category === 'concluida' ? now : null).lastInsertRowid);
+    for (const u of assignees) db.run("INSERT INTO task_users(task_id,user_id,kind) VALUES(?,?,'responsavel')", id, u);
+    event(db, id, actor.id, 'criacao', `Tarefa criada por ${actor.name} em ${board.name} / ${column.name}. Prazo: ${brDate(f.due)}.`);
+    if (assignees.length) event(db, id, actor.id, 'responsavel', `Responsáveis: ${names(db, assignees)}.`);
+    logStatus(db, id, column.category, f.due, now);
+    const { task } = access(db, actor, id);
+    for (const u of assignees) notifyAssigned(ctx, u, task, actor);
+    return id;
+  });
+}
+
+export function updateTask(ctx, actor, id, body) {
+  const { db } = ctx;
+  return db.tx(() => {
+    const a = access(db, actor, id);
+    const old = a.task;
+    if (!a.manager) {
+      const allowed = ['colId', 'checkOps', 'beforeId'];
+      if (!a.responsible || Object.keys(body).some(k => !allowed.includes(k))) fail(403, 'Você pode atualizar o andamento e a checklist das suas tarefas. Outras alterações são feitas pelo gestor.');
+    }
+    if (body.checkOps !== undefined) {
+      // Aplica cada mudança sobre a checklist atual do servidor, para duas pessoas não sobrescreverem uma à outra.
+      if (!Array.isArray(body.checkOps) || body.checkOps.length > 20) fail(400, 'Checklist inválida.');
+      const list = old.checklist.map(i => ({ ...i }));
+      for (const op of body.checkOps) {
+        const name = text(op?.t, 200, 'Item', { required: true }), i = list.findIndex(x => x.t === name);
+        if (op.op === 'add') { if (i < 0) list.push({ t: name, ok: false }); }
+        else if (i < 0) continue;
+        else if (op.op === 'toggle') list[i].ok = Boolean(op.ok);
+        else if (op.op === 'del') list.splice(i, 1);
+        else fail(400, 'Operação inválida.');
+      }
+      body = { ...body, checklist: list };
+    }
+    const f = fields(body);
+    let board = a.board;
+    if (body.boardId !== undefined && Number(body.boardId) !== old.boardId) {
+      board = getBoard(db, Number(body.boardId));
+      f.board_id = board.id;
+      if (body.colId === undefined) body = { ...body, colId: (board.columns.find(c => c.category === old.category) || board.columns[0]).id };
+    }
+    let assignees = body.assignees === undefined ? null : userIds(db, body.assignees.filter(u => !old.assignees.includes(Number(u))), 'Responsáveis')
+      .concat(body.assignees.map(Number).filter(u => old.assignees.includes(u)));
+    let column = columnOf(board, body.colId ?? old.colId);
+    if (body.colId !== undefined && !board.columns.some(c => c.id === body.colId)) fail(400, 'Coluna não encontrada neste quadro.');
+    const moved = column.id !== old.colId || board.id !== old.boardId;
+    if (moved) {
+      f.col_id = column.id;
+      if (column.autoPriority) f.priority = column.autoPriority;
+      if (column.autoAssignee && db.get('SELECT 1 FROM users WHERE id=? AND active=1', column.autoAssignee)) {
+        const list = assignees ?? [...old.assignees];
+        if (!list.includes(column.autoAssignee)) assignees = [...list, column.autoAssignee];
+      }
+    }
+    if (body.beforeId !== undefined || moved) {
+      const list = db.all('SELECT id,pos FROM tasks WHERE board_id=? AND col_id=? AND id<>? AND archived_at IS NULL ORDER BY pos', board.id, column.id, id);
+      let i = list.findIndex(x => x.id === Number(body.beforeId)); if (i < 0) i = list.length;
+      const p = list[i - 1]?.pos, n = list[i]?.pos;
+      f.pos = p == null ? (n == null ? Date.now() : n - 1000) : n == null ? p + 1000 : (p + n) / 2;
+    }
+    const start = f.start ?? old.start, due = f.due ?? old.due;
+    if ((f.start !== undefined || f.due !== undefined) && start && due && start > due) fail(400, 'O início não pode ser depois do prazo.');
+
+    const say = (type, message) => event(db, id, actor.id, type, `${actor.name} ${message}`);
+    const changed = k => f[k] !== undefined && f[k] !== old[k];
+    if (changed('title')) say('alteracao', `renomeou de “${old.title}” para “${f.title}”.`);
+    if (changed('description')) say('alteracao', `alterou a descrição. Texto anterior: “${old.description || 'vazio'}”`);
+    if (changed('priority')) say('alteracao', `mudou a prioridade: ${PRIORITIES[old.priority]} → ${PRIORITIES[f.priority]}.`);
+    if (changed('urgency')) say('alteracao', `mudou a urgência: ${URGENCIES[old.urgency]} → ${URGENCIES[f.urgency]}.`);
+    if (changed('start')) say('alteracao', `mudou o início: ${brDate(old.start)} → ${brDate(f.start)}.`);
+    if (changed('due')) say('prazo', `mudou o prazo: ${brDate(old.due)} → ${brDate(f.due)}.`);
+    if (f.tags !== undefined && f.tags !== JSON.stringify(old.tags)) say('alteracao', `alterou as etiquetas para: ${JSON.parse(f.tags).join(', ') || 'nenhuma'}.`);
+    if (f.checklist !== undefined && f.checklist !== JSON.stringify(old.checklist)) {
+      const next = JSON.parse(f.checklist), prev = new Map(old.checklist.map(i => [i.t, i.ok]));
+      for (const i of next) if (!prev.has(i.t)) say('checklist', `adicionou o item “${i.t}”.`); else if (prev.get(i.t) !== i.ok) say('checklist', `${i.ok ? 'concluiu' : 'reabriu'} o item “${i.t}”.`);
+      for (const i of old.checklist) if (!next.some(n => n.t === i.t)) say('checklist', `removeu o item “${i.t}”.`);
+    }
+    if (board.id !== old.boardId) say('alteracao', `moveu para o quadro ${board.name} (${TEAM_NAMES[board.team]}).`);
+    if (moved) say('status', `mudou o status: ${columnOf(a.board, old.colId).name} → ${column.name} (${CATEGORIES[column.category]}).`);
+    if (column.category !== old.category) f.completed_at = column.category === 'concluida' ? Date.now() : null;
+    if (column.category !== old.category || due !== old.due) logStatus(db, id, column.category, due);
+
+    const keys = Object.keys(f);
+    if (keys.length || assignees) {
+      keys.push('updated_at'); f.updated_at = Date.now();
+      db.run(`UPDATE tasks SET ${keys.map(k => k + '=?').join(',')} WHERE id=?`, ...keys.map(k => f[k]), id);
+    }
+    let added = [];
+    if (assignees) {
+      assignees = [...new Set(assignees)];
+      added = assignees.filter(u => !old.assignees.includes(u));
+      const removed = old.assignees.filter(u => !assignees.includes(u));
+      for (const u of removed) db.run('DELETE FROM task_users WHERE task_id=? AND user_id=?', id, u);
+      for (const u of added) db.run("INSERT INTO task_users(task_id,user_id,kind) VALUES(?,?,'responsavel') ON CONFLICT(task_id,user_id) DO UPDATE SET kind='responsavel'", id, u);
+      if (added.length) say('responsavel', `atribuiu a: ${names(db, added)}.`);
+      if (removed.length) say('responsavel', `removeu da responsabilidade: ${names(db, removed)}.`);
+    }
+    if (body.removeParticipant !== undefined) {
+      const u = Number(body.removeParticipant);
+      if (db.run("DELETE FROM task_users WHERE task_id=? AND user_id=? AND kind='participante'", id, u).changes) say('responsavel', `removeu o participante ${names(db, [u])}.`);
+    }
+    const after = taskOut(db.get('SELECT * FROM tasks WHERE id=?', id), board, people(db, id));
+    for (const u of added) notifyAssigned(ctx, u, after, actor);
+    if (after.due !== old.due) for (const u of after.assignees) if (!added.includes(u)) notifyDue(ctx, u, after, old.due, actor);
+    if (after.category !== old.category) {
+      // Quem criou a tarefa acompanha a conclusão feita por outra pessoa.
+      if (after.category === 'concluida' && after.createdBy !== actor.id) addNotice(db, after.createdBy, id, 'status', `${actor.name} concluiu: ${after.title}`);
+      if (after.category === 'concluida') db.run("UPDATE outbox SET status='cancelada',error='Tarefa concluída',updated_at=? WHERE task_id=? AND kind IN ('lembrete','atraso') AND status='pendente'", Date.now(), id);
+    }
+  });
+}
+
+export function setArchived(db, actor, id, archived) {
+  requireManager(actor);
+  db.tx(() => {
+    const a = access(db, actor, id, { archived: true });
+    if (a.task.archived === archived) return;
+    if (!archived) getBoard(db, a.task.boardId);
+    db.run('UPDATE tasks SET archived_at=?,updated_at=? WHERE id=?', archived ? Date.now() : null, Date.now(), id);
+    event(db, id, actor.id, 'arquivo', `${actor.name} ${archived ? 'arquivou' : 'restaurou'} a tarefa.`);
+  });
+}
+
+export function addComment(ctx, actor, id, body) {
+  const { db } = ctx;
+  return db.tx(() => {
+    const a = access(db, actor, id);
+    const message = text(body.body, 5000, 'Comentário', { required: true });
+    let mentions = userIds(db, body.mentions || [], 'Menções');
+    // Quem só participa não amplia o acesso a outras pessoas: só pode mencionar quem já enxerga a tarefa.
+    if (!a.manager && !a.responsible) mentions = mentions.filter(u => isManager(db.get('SELECT role FROM users WHERE id=?', u)) || db.get('SELECT 1 FROM task_users WHERE task_id=? AND user_id=?', id, u));
+    let parent = null;
+    if (body.parentId) parent = db.get('SELECT * FROM comments WHERE id=? AND task_id=?', Number(body.parentId), id) || fail(400, 'Comentário respondido não encontrado.');
+    const important = Boolean(body.important);
+    const commentId = Number(db.run('INSERT INTO comments(task_id,parent_id,user_id,body,important,mentions,created_at) VALUES(?,?,?,?,?,?,?)',
+      id, parent?.id ?? null, actor.id, message, important ? 1 : 0, JSON.stringify(mentions), Date.now()).lastInsertRowid);
+    event(db, id, actor.id, 'comentario', `${actor.name} ${parent ? 'respondeu um comentário' : 'comentou'}${important ? ' (atualização importante)' : ''}: “${message}”`);
+    for (const u of mentions) {
+      const target = db.get('SELECT * FROM users WHERE id=?', u);
+      if (!isManager(target) && db.run("INSERT OR IGNORE INTO task_users(task_id,user_id,kind) VALUES(?,?,'participante')", id, u).changes)
+        event(db, id, actor.id, 'responsavel', `${target.name} entrou como participante por menção de ${actor.name}.`);
+    }
+    const authors = db.all('SELECT DISTINCT user_id FROM comments WHERE task_id=?', id).map(r => r.user_id);
+    const involved = new Set([...people(db, id).map(l => l.user_id), a.task.createdBy, ...authors, ...mentions]);
+    for (const u of involved) {
+      const target = db.get('SELECT * FROM users WHERE id=?', u);
+      // Quem perdeu o acesso à tarefa não recebe o conteúdo dela.
+      if (!isManager(target) && !db.get('SELECT 1 FROM task_users WHERE task_id=? AND user_id=?', id, u)) continue;
+      notifyComment(ctx, u, a.task, actor, message, { mentioned: mentions.includes(u), important, commentId });
+    }
+    db.run('UPDATE tasks SET updated_at=? WHERE id=?', Date.now(), id);
+    return commentId;
+  });
+}
+
+export function detail(db, user, id) {
+  const a = access(db, user, id, { archived: true });
+  return {
+    task: a.task, canEdit: a.manager && !a.task.archived, canProgress: a.responsible && !a.task.archived,
+    board: a.board,
+    comments: db.all('SELECT id,parent_id parentId,user_id userId,body,important,mentions,created_at createdAt FROM comments WHERE task_id=? ORDER BY id', id).map(c => ({ ...c, mentions: json(c.mentions, []) })),
+    files: db.all('SELECT id,comment_id commentId,user_id userId,name,mime,size,created_at createdAt FROM files WHERE task_id=? AND removed_at IS NULL ORDER BY id', id),
+    events: db.all('SELECT id,user_id userId,at,type,text FROM events WHERE task_id=? ORDER BY id DESC', id)
+  };
+}
+
+function columnsInput(db, value) {
+  if (!Array.isArray(value) || !value.length || value.length > 20) fail(400, 'O quadro precisa ter de 1 a 20 colunas.');
+  const seen = new Set();
+  const cols = value.map(c => {
+    let id = typeof c.id === 'string' && /^[\w-]{1,40}$/.test(c.id) ? c.id : newId();
+    if (seen.has(id)) fail(400, 'Colunas repetidas.'); seen.add(id);
+    return { id, name: text(c.name, 60, 'Nome da coluna', { required: true }), category: oneOf(c.category, Object.keys(CATEGORIES), 'Tipo da coluna'),
+      color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : COLORS[0], autoPriority: oneOf(c.autoPriority || '', Object.keys(PRIORITIES), 'Automação de prioridade'),
+      autoAssignee: c.autoAssignee && db.get('SELECT 1 FROM users WHERE id=?', Number(c.autoAssignee)) ? Number(c.autoAssignee) : null };
+  });
+  if (!cols.some(c => c.category === 'concluida') || !cols.some(c => c.category !== 'concluida')) fail(400, 'Mantenha ao menos uma coluna em aberto e uma de concluídas.');
+  return cols;
+}
+export function createBoard(db, actor, body) {
+  requireManager(actor);
+  return Number(db.run('INSERT INTO boards(team,name,columns,created_at) VALUES(?,?,?,?)', oneOf(body.team, TEAMS, 'Equipe'),
+    text(body.name, 80, 'Nome do quadro', { required: true }), JSON.stringify(templateColumns(body.template)), Date.now()).lastInsertRowid);
+}
+export function updateBoard(ctx, actor, id, body) {
+  requireManager(actor);
+  const { db } = ctx;
+  db.tx(() => {
+    const board = getBoard(db, id);
+    const name = body.name === undefined ? board.name : text(body.name, 80, 'Nome do quadro', { required: true });
+    const team = body.team === undefined ? board.team : oneOf(body.team, TEAMS, 'Equipe');
+    const cols = body.columns === undefined ? board.columns : columnsInput(db, body.columns);
+    if (team !== board.team && !db.get('SELECT 1 FROM boards WHERE team=? AND id<>? AND archived_at IS NULL', board.team, id)) fail(400, 'Cada equipe precisa ter pelo menos um quadro. Crie outro quadro para a equipe antes de mover este.');
+    db.run('UPDATE boards SET name=?,team=?,columns=? WHERE id=?', name, team, JSON.stringify(cols), id);
+    const fallback = cols.find(c => c.category !== 'concluida');
+    for (const t of db.all('SELECT * FROM tasks WHERE board_id=?', id)) {
+      const before = columnOf(board, t.col_id);
+      const after = cols.find(c => c.id === before.id) || cols.find(c => c.category === before.category) || fallback;
+      if (after.id === t.col_id && after.category === before.category) continue;
+      const done = after.category === 'concluida';
+      db.run('UPDATE tasks SET col_id=?,completed_at=?,updated_at=? WHERE id=?', after.id, done ? (t.completed_at || Date.now()) : null, Date.now(), t.id);
+      event(db, t.id, actor.id, 'status', `${actor.name} reconfigurou o quadro. Status: ${before.name} → ${after.name} (${CATEGORIES[after.category]}).`);
+      if (after.category !== before.category) logStatus(db, t.id, after.category, t.due);
+    }
+  });
+}
+export function archiveBoard(db, actor, id) {
+  requireManager(actor);
+  db.tx(() => {
+    const b = getBoard(db, id);
+    if (db.get('SELECT 1 FROM tasks WHERE board_id=?', id)) fail(400, 'Há tarefas (inclusive arquivadas) neste quadro. Mova as tarefas para outro quadro antes de excluí-lo.');
+    if (!db.get('SELECT 1 FROM boards WHERE team=? AND id<>? AND archived_at IS NULL', b.team, id)) fail(400, 'Cada equipe precisa ter pelo menos um quadro.');
+    db.run('UPDATE boards SET archived_at=? WHERE id=?', Date.now(), id);
+  });
+}
+
+export function exportCsv(db, user, tz) {
+  const q = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+  const users = new Map(db.all('SELECT id,name FROM users').map(u => [u.id, u.name]));
+  const boards = new Map(db.all('SELECT * FROM boards').map(b => [b.id, boardOut(b)]));
+  const rows = listTasks(db, user).map(t => { const b = boards.get(t.boardId); return [TEAM_NAMES[b.team], b.name, columnOf(b, t.colId).name, CATEGORIES[t.category], t.title,
+    PRIORITIES[t.priority], URGENCIES[t.urgency], t.assignees.map(i => users.get(i)).join(', '), brDate(t.start), brDate(t.due),
+    t.completedAt ? brDate(localDate(t.completedAt, tz)) : '', t.tags.join(', ')]; });
+  return '﻿' + [['Equipe', 'Quadro', 'Coluna', 'Status', 'Tarefa', 'Prioridade', 'Urgência', 'Responsáveis', 'Início', 'Prazo', 'Concluída em', 'Etiquetas'], ...rows].map(r => r.map(q).join(';')).join('\r\n');
+}

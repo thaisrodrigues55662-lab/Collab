@@ -1,0 +1,33 @@
+# Plano de implantação do Collab no Render (Blueprint).
+services:
+  - type: web
+    name: collab
+    runtime: docker
+    plan: starter          # plano pago mínimo: servidor sempre ligado
+    region: virginia
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: collab-data    # banco de dados e anexos
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: TZ_NAME
+        value: America/Sao_Paulo
+      - key: TRUST_PROXY
+        value: "1"
+      - key: SETUP_CODE    # código para criar a conta do administrador
+        generateValue: true
+      # WhatsApp: deixe em branco por enquanto e preencha depois (docs/WHATSAPP.md)
+      - key: WA_PHONE_NUMBER_ID
+        sync: false
+      - key: WA_BUSINESS_ACCOUNT_ID
+        sync: false
+      - key: WA_TOKEN
+        sync: false
+      - key: WA_APP_SECRET
+        sync: false
+      - key: WA_VERIFY_TOKEN
+        sync: false
