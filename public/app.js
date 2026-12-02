@@ -348,7 +348,7 @@ function notices() {
 }
 
 /* ---------- páginas de gestão ---------- */
-const dash = { period: '30', from: '', to: '', team: '', user: '', status: '', priority: '', data: null, seq: 0 };
+const dash = { period: '30', from: '', to: '', team: '', user: '', board: '', status: '', priority: '', data: null, seq: 0 };
 function dashPage(view) {
   if (dash.data) drawDash(view); else view.innerHTML = '<p class="muted">Calculando indicadores…</p>';
   loadDash();
@@ -363,7 +363,7 @@ function period() {
 }
 async function loadDash() {
   const [from, to] = period(), seq = ++dash.seq;
-  const q = new URLSearchParams({ from, to, team: dash.team, user: dash.user, status: dash.status, priority: dash.priority });
+  const q = new URLSearchParams({ from, to, team: dash.team, user: dash.user, board: dash.board, status: dash.status, priority: dash.priority });
   await run(async () => {
     const data = await api('GET', '/api/dashboard?' + q);
     if (seq !== dash.seq || page().kind !== 'dashboard') return;
@@ -381,7 +381,7 @@ function drawDash(view) {
   view.innerHTML = `<div class="page" id="dash"><div class="fields">
   ${sel('period', 'Período', opts({ 7: 'Últimos 7 dias', 30: 'Últimos 30 dias', 90: 'Últimos 90 dias', mes: 'Este mês', anterior: 'Mês anterior', ano: 'Este ano', custom: 'Escolher datas' }, dash.period))}
   ${dash.period === 'custom' ? input('d-from', 'De', period()[0], 'date', 'data-c="d-from"') + input('d-to', 'Até', period()[1], 'date', 'data-c="d-to"') : ''}
-  ${sel('team', 'Equipe', opt('', 'Todas', dash.team) + opts(TEAMS, dash.team))}${sel('user', 'Colaborador', opt('', 'Todos', dash.user) + S.data.users.map(u => opt(u.id, u.name, dash.user)).join(''))}
+  ${sel('team', 'Equipe', opt('', 'Todas', dash.team) + opts(TEAMS, dash.team))}${sel('board', 'Quadro', opt('', 'Todos', dash.board) + S.data.boards.filter(b => !dash.team || b.team === dash.team).map(b => opt(b.id, `${TEAMS[b.team][0]} · ${b.name}`, dash.board)).join(''))}${sel('user', 'Colaborador', opt('', 'Todos', dash.user) + S.data.users.map(u => opt(u.id, u.name, dash.user)).join(''))}
   ${sel('status', 'Status', opt('', 'Todos', dash.status) + opts({ pendente: 'Pendentes', andamento: 'Em andamento', concluida: 'Concluídas', atrasada: 'Atrasadas', proxima: 'Perto do vencimento' }, dash.status))}
   ${sel('priority', 'Prioridade', opt('', 'Todas', dash.priority) + opts({ alta: 'Alta', media: 'Média', baixa: 'Baixa', nenhuma: 'Sem prioridade' }, dash.priority))}</div>
   <p class="muted">Situação em ${fmtFull(d.reference)} das tarefas abertas ou concluídas entre ${fmtFull(d.from)} e ${fmtFull(d.to)}. Equipe, responsáveis e prioridade seguem o cadastro atual.</p>
@@ -541,7 +541,7 @@ document.addEventListener('change', async e => {
   else if (k === 'board') { UI.board[page().team] = +el.value || null; el.blur(); render(); }
   else if (k === 'person') { el.blur(); location.hash = el.value ? 'pessoa-' + el.value : 'inicio'; }
   else if (k.startsWith('l-')) { const ok = await run(() => api('PATCH', `/api/tasks/${el.dataset.id}`, { [k.slice(2)]: el.value })); el.blur(); await refresh(); if (!ok) render(); }
-  else if (k.startsWith('d-')) { dash[k.slice(2)] = el.value; if (k === 'd-period') [dash.from, dash.to] = ['', '']; el.blur(); drawDash($('#view')); loadDash(); }
+  else if (k.startsWith('d-')) { dash[k.slice(2)] = el.value; if (k === 'd-team') dash.board = ''; if (k === 'd-period') [dash.from, dash.to] = ['', '']; el.blur(); drawDash($('#view')); loadDash(); }
   else if (k === 'import' && el.files[0]) run(async () => {
     let data; try { data = JSON.parse(await el.files[0].text()); } catch { throw new Error('Arquivo inválido.'); }
     const r = await api('POST', '/api/import', { team: val('i-team'), data });

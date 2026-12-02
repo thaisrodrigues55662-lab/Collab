@@ -459,3 +459,18 @@ test('revisão: avisa o gestor, aprova ou pede ajustes e avisa a equipe', async 
     assert.ok(d.events.some(e => e.type === 'revisao'));
   } finally { await s.stop(); }
 });
+
+test('dashboard filtra por quadro', async () => {
+  const s = await start();
+  try {
+    const st = ok(await s.admin('GET', '/api/state'));
+    const b1 = boardOf(st, 'marketing');
+    const b2 = ok(await s.admin('POST', '/api/boards', { name: 'Empresa B', team: 'marketing', template: 'Marketing' }));
+    ok(await s.admin('POST', '/api/tasks', { boardId: b1.id, title: 'A' }));
+    const id2 = b2.id ?? ok(await s.admin('GET', '/api/state')).boards.find(b => b.name === 'Empresa B').id;
+    ok(await s.admin('POST', '/api/tasks', { boardId: id2, title: 'B1' })); ok(await s.admin('POST', '/api/tasks', { boardId: id2, title: 'B2' }));
+    assert.equal(ok(await s.admin('GET', `/api/dashboard?board=${id2}`)).totals.total, 2);
+    assert.equal(ok(await s.admin('GET', `/api/dashboard?board=${b1.id}`)).totals.total, 1);
+    assert.equal(ok(await s.admin('GET', '/api/dashboard')).totals.total, 3);
+  } finally { await s.stop(); }
+});

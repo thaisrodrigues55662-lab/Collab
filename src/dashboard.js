@@ -31,9 +31,10 @@ export function dashboard({ db, cfg }, actor, query, now = Date.now()) {
     }
     if (!state || (done && done < from)) continue;
     const open = state.category !== 'concluida';
-    const item = { id: t.id, title: t.title, team: t.team, priority: t.priority, urgency: t.urgency, assignees: assignees.get(t.id) || [], category: state.category, due: state.due, completed: done,
+    const item = { id: t.id, boardId: t.board_id, title: t.title, team: t.team, priority: t.priority, urgency: t.urgency, assignees: assignees.get(t.id) || [], category: state.category, due: state.due, completed: done,
       overdue: open && state.due !== '' && state.due < ref, near: open && state.due !== '' && state.due >= ref && daysBetween(ref, state.due) <= 2 };
     if (query.team && item.team !== query.team) continue;
+    if (query.board && item.boardId !== Number(query.board)) continue;
     if (userFilter && !item.assignees.includes(userFilter)) continue;
     if (query.priority && (query.priority === 'nenhuma' ? item.priority !== '' : item.priority !== query.priority)) continue;
     if (query.status && !(query.status === 'atrasada' ? item.overdue : query.status === 'proxima' ? item.near : item.category === query.status)) continue;
