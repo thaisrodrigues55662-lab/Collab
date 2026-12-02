@@ -142,18 +142,18 @@ export function header() {
   const p = page(), f = UI.f, m = manager();
   const sel = (key, label, options) => `<select id="f-${key}" data-c="f-${key}" aria-label="${label}">${opt('', label, f[key])}${options}</select>`;
   const boards = p.kind === 'equipe' ? S.data.boards.filter(b => b.team === p.team) : [];
-  return `<div class="row"><h1>${esc(pageTitle(p))}</h1>
+  return `<div class="row"><div class="hl"><button class="menubtn ghost" data-a="menu" aria-label="Abrir menu">☰</button><h1>${esc(pageTitle(p))}</h1></div><div class="hs">
   ${p.kind === 'equipe' ? `<select id="board" data-c="board" aria-label="Quadro">${opt('', 'Todos os quadros', UI.board[p.team])}${boards.map(b => opt(b.id, b.name, UI.board[p.team])).join('')}</select><button class="ghost" data-a="newboard">Novo quadro</button>${singleBoard() ? '<button class="ghost" data-a="boardcfg">Configurar quadro</button>' : ''}` : ''}
-  ${m && (p.kind === 'geral' || p.kind === 'pessoa') ? `<select id="person" data-c="person" aria-label="Ver painel de colaborador">${opt('', 'Ver painel de…', p.who)}${S.data.users.map(u => opt(u.id, u.name + (u.active ? '' : ' (desativado)'), p.who)).join('')}</select>` : ''}
-  <span class="sp"></span><button data-a="notices" aria-label="Avisos">🔔 Avisos${S.data.unread ? `<span class="badge">${S.data.unread}</span>` : ''}</button>
-  ${m && isTaskPage(p) ? `<button class="pri" data-a="newtask">Nova tarefa${p.kind === 'pessoa' ? ' para ' + esc(user(p.who).name.split(' ')[0]) : ''}</button>` : ''}</div>
+  ${m && (p.kind === 'geral' || p.kind === 'pessoa') ? `<select id="person" data-c="person" aria-label="Ver painel de colaborador">${opt('', 'Ver painel de…', p.who)}${S.data.users.map(u => opt(u.id, u.name + (u.active ? '' : ' (desativado)'), p.who)).join('')}</select>` : ''}</div>
+  <div class="hr"><span class="sp"></span><button data-a="notices" aria-label="Avisos">🔔<span class="lt"> Avisos</span>${S.data.unread ? `<span class="badge">${S.data.unread}</span>` : ''}</button>
+  ${m && isTaskPage(p) ? `<button class="pri" data-a="newtask">Nova tarefa${p.kind === 'pessoa' ? ' para ' + esc(user(p.who).name.split(' ')[0]) : ''}</button>` : ''}</div></div>
   ${isTaskPage(p) ? `<nav class="tabs">${Object.entries(VIEWS).map(([k, [n]]) => `<button class="${UI.view === k ? 'on' : ''}" data-a="view" data-id="${k}">${n}</button>`).join('')}</nav>
-  <div class="row filters"><input type="search" id="q" placeholder="Buscar tarefas" aria-label="Buscar tarefas" value="${esc(f.q)}">
+  <div class="row filters${UI.fopen ? ' fopen' : ''}"><input type="search" id="q" placeholder="Buscar tarefas" aria-label="Buscar tarefas" value="${esc(f.q)}"><button type="button" class="ftoggle" data-a="filters" aria-expanded="${Boolean(UI.fopen)}">Filtros${Object.values(f).some(Boolean) ? ' •' : ''}</button><div class="fsel">
   ${p.kind !== 'equipe' ? sel('team', 'Todas as equipes', opts(TEAMS, f.team)) : ''}
   ${m && ['geral', 'equipe'].includes(p.kind) ? sel('who', 'Todos os responsáveis', S.data.users.map(u => opt(u.id, u.name, f.who)).join('')) : ''}
   ${sel('due', 'Qualquer prazo', opts({ hoje: 'Vence hoje', semana: 'Próximos 7 dias', vencidos: 'Prazo já passou', sem: 'Sem prazo' }, f.due))}
   ${sel('priority', 'Todas as prioridades', opts({ alta: 'Alta', media: 'Média', baixa: 'Baixa', nenhuma: 'Sem prioridade' }, f.priority))}
   ${sel('urgency', 'Qualquer urgência', opts(URG, f.urgency))}
   ${sel('status', 'Todos os status', opts({ pendente: 'Pendentes', andamento: 'Em andamento', concluida: 'Concluídas', atrasada: 'Atrasadas', proxima: 'Perto do vencimento' }, f.status))}
-  <a class="btn" href="/api/export.csv" download>Exportar CSV</a></div>` : '<div style="height:10px"></div>'}`;
+  <a class="btn" href="/api/export.csv" download>Exportar CSV</a></div></div>` : '<div style="height:10px"></div>'}`;
 }

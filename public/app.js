@@ -83,7 +83,7 @@ function render() {
   ${admin() ? nav('pessoas', '☺', 'Pessoas', p.kind === 'pessoas') + nav('config', '⚙', 'Configurações', p.kind === 'config') : ''}
   <div class="sp"></div>${nav('conta', '○', 'Minha conta', p.kind === 'conta')}<button class="nav" data-a="logout"><span>⏻</span><span>Sair</span></button>
   <div class="status">${esc(S.data.me.name)} · ${ROLES[S.data.me.role]}<br>${esc(S.data.company)}</div></aside>
-  <main><header>${header()}</header><div id="view"></div></main></div>`;
+  <div id="scrim"></div><main><header>${header()}</header><div id="view"></div></main></div>`;
   root.dataset.page = location.hash;
   const view = $('#view');
   if (isTaskPage(p)) view.innerHTML = taskArea(); else PAGES[p.kind](view);
@@ -398,7 +398,7 @@ async function archivedPage(view) {
   });
 }
 function peoplePage(view) {
-  view.innerHTML = `<div class="page"><div><button class="pri" data-a="person">Cadastrar pessoa</button></div><div class="plain scroll"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Equipe</th><th>WhatsApp</th><th></th></tr></thead><tbody>${S.data.users.map(u => `<tr><td>${av(u.id)} ${esc(u.name)}${u.active ? '' : ' <span class="chip late">Desativado</span>'}${u.invite === 'pendente' ? ' <span class="chip">Convite pendente</span>' : u.invite === 'expirado' ? ' <span class="chip late">Convite expirado</span>' : ''}</td><td>${esc(u.email)}</td><td>${ROLES[u.role]}</td><td>${TEAMS[u.team][0]}</td><td>${esc(u.phone || '—')} ${u.whatsapp ? '<span class="chip ok">Autorizado</span>' : ''}</td><td><button data-a="person" data-id="${u.id}">Editar</button></td></tr>`).join('')}</tbody></table></div></div>`;
+  view.innerHTML = `<div class="page"><div><button class="pri" data-a="person">Cadastrar pessoa</button></div><div class="plain scroll"><table class="ppl"><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Equipe</th><th>WhatsApp</th><th></th></tr></thead><tbody>${S.data.users.map(u => `<tr><td>${av(u.id)} ${esc(u.name)}${u.active ? '' : ' <span class="chip late">Desativado</span>'}${u.invite === 'pendente' ? ' <span class="chip">Convite pendente</span>' : u.invite === 'expirado' ? ' <span class="chip late">Convite expirado</span>' : ''}</td><td>${esc(u.email)}</td><td>${ROLES[u.role]}</td><td>${TEAMS[u.team][0]}</td><td>${esc(u.phone || '—')} ${u.whatsapp ? '<span class="chip ok">Autorizado</span>' : ''}</td><td><button data-a="person" data-id="${u.id}">Editar</button></td></tr>`).join('')}</tbody></table></div></div>`;
 }
 function personForm(id) {
   const u = user(id) || { role: 'colaborador', team: 'comercial', active: true };
@@ -457,6 +457,8 @@ document.addEventListener('click', e => {
   if (a === 'close') closeModal();
   else if (a === 'close2') { O2.hidden = true; O2.innerHTML = ''; }
   else if (a === 'open') { if (location.hash === '#tarefa-' + id) route(); else { if (!/^#tarefa-/.test(location.hash)) lastPage = location.hash || '#inicio'; history.pushState(null, '', '#tarefa-' + id); run(() => showTask(+id)); } }
+  else if (a === 'menu') document.body.classList.toggle('menu');
+  else if (a === 'filters') { UI.fopen = !UI.fopen; el.closest('.filters').classList.toggle('fopen', UI.fopen); el.setAttribute('aria-expanded', UI.fopen); }
   else if (a === 'view') { UI.view = id; render(); }
   else if (a === 'tile') { UI.f.status = UI.f.status === id ? '' : id; render(); }
   else if (a === 'month') { const d = UI.month; UI.month = +id ? new Date(d.getFullYear(), d.getMonth() + +id, 1) : new Date(); renderTasks(); }
@@ -474,6 +476,7 @@ document.addEventListener('click', e => {
 // O endereço #tarefa-N muda via pushState; voltar no navegador fecha a janela.
 window.addEventListener('popstate', () => { if (!/^#tarefa-/.test(location.hash) && openTask) closeModal(); });
 
+document.addEventListener('click', e => { if (e.target.closest('aside .nav') || e.target.closest('#scrim')) document.body.classList.remove('menu'); });
 document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) auth(g.dataset.go); });
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
