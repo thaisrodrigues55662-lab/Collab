@@ -79,7 +79,7 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
   /** Gera o link e envia o e-mail. O link também volta ao administrador, para o caso de o e-mail não chegar. */
   async function invite(u, reset = false) {
     const link = `${cfg.appUrl}/?convite=${U.issueInvite(db, u.id)}`;
-    const r = await sendMail(cfg, fetchImpl, { to: u.email, ...inviteMail({ company: getSettings(db).company, name: u.name, link, days: U.INVITE_DAYS, reset }) });
+    const r = await sendMail(cfg, fetchImpl, { to: u.email, ...inviteMail({ appUrl: cfg.appUrl, company: getSettings(db).company, name: u.name, link, days: U.INVITE_DAYS, reset }) });
     db.run('UPDATE users SET invite_sent_at=?,invite_error=? WHERE id=?', r.ok ? Date.now() : null, r.ok ? null : r.error, u.id);
     return { sent: r.ok, error: r.error || null, link: reset ? undefined : link };
   }
