@@ -49,6 +49,7 @@ export function openDb(dataDir) {
   raw.exec(SCHEMA);
   const have = new Set(raw.prepare('PRAGMA table_info(users)').all().map(c => c.name));
   const haveT = new Set(raw.prepare('PRAGMA table_info(tasks)').all().map(c => c.name));
+  if (!new Set(raw.prepare('PRAGMA table_info(outbox)').all().map(c => c.name)).has('channel')) raw.exec("ALTER TABLE outbox ADD COLUMN channel TEXT NOT NULL DEFAULT 'whatsapp'");
   if (!haveT.has('requester')) raw.exec("ALTER TABLE tasks ADD COLUMN requester TEXT NOT NULL DEFAULT ''");
   for (const [col, type] of [['invite_hash', 'TEXT'], ['invite_expires', 'INTEGER'], ['invite_sent_at', 'INTEGER'], ['invite_error', 'TEXT']])
     if (!have.has(col)) raw.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);
@@ -71,7 +72,7 @@ export function openDb(dataDir) {
   };
 }
 
-const DEFAULTS = { company: 'Minha Empresa', remindersOn: true, reminderHour: 8, repeatDays: 3, maxOverdue: 5, commentsWa: 'importantes' };
+const DEFAULTS = { company: 'Minha Empresa', emailOn: true, remindersOn: true, reminderHour: 8, repeatDays: 3, maxOverdue: 5, commentsWa: 'importantes' };
 export function getSettings(db) {
   const out = { ...DEFAULTS };
   for (const r of db.all('SELECT key,value FROM settings')) if (r.key in DEFAULTS) out[r.key] = JSON.parse(r.value);

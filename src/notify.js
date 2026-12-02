@@ -1,5 +1,6 @@
 import { getSettings } from './db.js';
 import { brDate, PRIORITIES, URGENCIES } from './util.js';
+import { mailConfigured } from './mail.js';
 
 const clip = (v, n) => { const s = String(v ?? '').replace(/\s+/g, ' ').trim(); return !s ? '—' : s.length > n ? s.slice(0, n - 1) + '…' : s; };
 export const configured = cfg => Boolean(cfg.wa.token && cfg.wa.phoneId);
@@ -17,8 +18,12 @@ export function enqueue({ db, cfg }, { user, taskId, kind, template, params, met
   else if (!hasConsent(user)) { status = 'sem_consentimento'; error = user.phone ? 'A pessoa ainda não autorizou o envio.' : 'Sem número cadastrado.'; }
   const now = Date.now();
   const clean = params.map(([v, n]) => clip(v, n));
-  return db.run(`INSERT OR IGNORE INTO outbox(user_id,task_id,kind,template,params,meta,dedupe,status,next_at,error,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, user.id, taskId, kind, template, JSON.stringify(clean), JSON.stringify(meta), dedupe, status, now, error, now, now).changes > 0;
+  const insert = (channel, st, err, key) => db.run(`INSERT OR IGNORE INTO outbox(user_id,task_id,kind,template,params,meta,dedupe,status,next_at,error,created_at,updated_at,channel)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, user.id, taskId, kind, template, JSON.stringify(clean), JSON.stringify(meta), key, st, now, err, now, now, channel).changes > 0;
+  const isNew = insert('whatsapp', status, error, dedupe);
+  // O mesmo aviso também vai por e-mail, quando o envio de e-mail está configurado e ligado.
+  if (isNew && mailConfigured(cfg) && getSettings(db).emailOn) insert('email', 'pendente', null, dedupe ? `${dedupe}:email` : null);
+  return isNew;
 }
 
 const first = u => u.name.split(' ')[0];

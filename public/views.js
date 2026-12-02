@@ -45,7 +45,7 @@ export function page() {
   return { kind: h === 'conta' ? 'conta' : 'meu' };
 }
 export const isTaskPage = p => ['geral', 'equipe', 'pessoa', 'meu'].includes(p.kind);
-export const pageTitle = p => ({ geral: 'Visão geral', meu: 'Meu painel', dashboard: 'Dashboard gerencial', whatsapp: 'Notificações por WhatsApp', arquivadas: 'Tarefas arquivadas', conta: 'Minha conta', pessoas: 'Pessoas', config: 'Configurações' }[p.kind]
+export const pageTitle = p => ({ geral: 'Visão geral', meu: 'Meu painel', dashboard: 'Dashboard gerencial', whatsapp: 'Avisos enviados', arquivadas: 'Tarefas arquivadas', conta: 'Minha conta', pessoas: 'Pessoas', config: 'Configurações' }[p.kind]
   || (p.kind === 'equipe' ? 'Equipe ' + TEAMS[p.team][0] : 'Painel de ' + user(p.who).name));
 
 export function scoped(p = page()) {

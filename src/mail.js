@@ -1,5 +1,6 @@
 // Envio de e-mail por API (Brevo ou Resend), sem dependências externas.
-import { esc } from './util.js';
+import { esc, json } from './util.js';
+import { getSettings } from './db.js';
 
 export const mailConfigured = cfg => Boolean(cfg.mail.provider && cfg.mail.key && cfg.mail.from);
 
@@ -37,4 +38,58 @@ export function inviteMail({ company, name, link, days, reset }) {
 <p style="font-size:12px;color:#6b6785;margin-top:20px">Se você não esperava este e-mail, pode ignorá-lo.</p></div></div></body></html>`;
   const plain = `Olá, ${name}!\n\n${lead}\n\nCrie sua senha e entre pelo link (vale por ${days} dias, uso único):\n${link}\n\nSe você não esperava este e-mail, ignore-o.`;
   return { subject: reset ? 'Collab: defina sua nova senha' : `Convite para o Collab de ${company}`, html, text: plain };
+}
+
+// ---------- avisos de tarefa por e-mail ----------
+import { set, obsolete } from './whatsapp.js';
+
+const BACKOFF = [60e3, 5 * 60e3, 30 * 60e3];
+/** Monta o e-mail a partir dos mesmos dados do aviso de WhatsApp. */
+export function noticeMail(o, company) {
+  const p = json(o.params, []);
+  const rows = (...pairs) => pairs.filter(([, v]) => v && v !== '—').map(([k, v]) => `<tr><td style="padding:4px 12px 4px 0;color:#6b6785;vertical-align:top">${esc(k)}</td><td style="padding:4px 0"><b>${esc(v)}</b></td></tr>`).join('');
+  let subject, intro, table, link;
+  if (o.template === 'collab_nova_tarefa') {
+    const [, title, desc, who, due, level, url] = p; link = url;
+    subject = `Nova tarefa para você: ${title}`; intro = 'Uma nova demanda foi atribuída a você no Collab.';
+    table = rows(['Tarefa', title], ['Resumo', desc], ['Atribuída por', who], ['Data de entrega', due], ['Classificação', level]);
+  } else if (o.template === 'collab_prazo_alterado') {
+    const [, title, oldDue, newDue, who, url] = p; link = url;
+    subject = `Prazo alterado: ${title}`; intro = 'O prazo de uma demanda sua foi alterado.';
+    table = rows(['Tarefa', title], ['Prazo anterior', oldDue], ['Novo prazo', newDue], ['Alterado por', who]);
+  } else if (o.template === 'collab_atualizacao') {
+    const [, title, who, body, url] = p; link = url;
+    subject = `${o.kind === 'mencao' ? 'Você foi mencionado' : 'Novo comentário'}: ${title}`; intro = 'Há uma nova atualização em uma demanda.';
+    table = rows(['Tarefa', title], ['Enviada por', who], ['Mensagem', body]);
+  } else {
+    const [, situation, title, due, status, url] = p; link = url;
+    subject = `Prazo: ${title} ${situation}`; intro = `Aviso de prazo: uma demanda sua ${situation}.`;
+    table = rows(['Tarefa', title], ['Data de entrega', due], ['Status atual', status]);
+  }
+  const first = p[0];
+  const html = `<!doctype html><html><body style="margin:0;background:#f6f5fb;font-family:Arial,Helvetica,sans-serif;color:#1d1a33"><div style="max-width:520px;margin:0 auto;padding:24px 16px"><div style="background:#fff;border-radius:14px;padding:26px;border:1px solid #e6e2f3">
+<p style="font-size:20px;font-weight:bold;margin:0 0 16px;color:#6d28d9">Collab</p><p style="line-height:1.5;margin:0 0 6px">Olá, ${esc(first)}.</p><p style="line-height:1.5;margin:0 0 14px">${esc(intro)}</p>
+<table style="border-collapse:collapse;font-size:14px;line-height:1.45">${table}</table>
+<p style="margin:22px 0"><a href="${esc(link)}" style="background:#6d28d9;color:#fff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:bold;display:inline-block">Abrir a tarefa</a></p>
+<p style="font-size:12px;color:#6b6785;margin:0">${esc(company)} · Aviso automático do Collab</p></div></div></body></html>`;
+  const plain = `Olá, ${first}.\n${intro}\n\n${p.join('\n')}\n\nAbrir a tarefa: ${link}`;
+  return { subject, html, text: plain };
+}
+
+export async function processMail(ctx, fetchImpl = fetch) {
+  const { db, cfg } = ctx;
+  if (!mailConfigured(cfg)) return;
+  const rows = db.all("SELECT id FROM outbox WHERE status='pendente' AND channel='email' AND next_at<=? ORDER BY id LIMIT 20", Date.now());
+  for (const { id } of rows) {
+    const o = db.get("SELECT * FROM outbox WHERE id=? AND status='pendente'", id);
+    if (!o) continue;
+    const user = db.get('SELECT * FROM users WHERE id=?', o.user_id);
+    const why = obsolete(ctx, o, user);
+    if (why) { set(db, id, 'cancelada', why); continue; }
+    db.run("UPDATE outbox SET status='enviando',attempts=attempts+1,updated_at=? WHERE id=?", Date.now(), id);
+    const r = await sendMail(cfg, fetchImpl, { to: user.email, ...noticeMail(o, getSettings(db).company) });
+    if (r.ok) set(db, id, 'enviada');
+    else if (o.attempts < BACKOFF.length && !/inv[aá]lid|unauthor|key/i.test(r.error || '')) set(db, id, 'pendente', r.error, { nextAt: Date.now() + BACKOFF[o.attempts] });
+    else set(db, id, 'falhou', r.error);
+  }
 }

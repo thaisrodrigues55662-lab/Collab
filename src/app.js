@@ -8,6 +8,7 @@ import * as U from './users.js';
 import * as T from './tasks.js';
 import * as F from './files.js';
 import { runReminders } from './reminders.js';
+import { processMail } from './mail.js';
 import { processOutbox, recoverOutbox, verifySignature, handleWebhook } from './whatsapp.js';
 import { configured, hasConsent } from './notify.js';
 import { dashboard } from './dashboard.js';
@@ -56,7 +57,8 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
   let sending = false;
   async function flush() {
     if (sending) return; sending = true;
-    try { await processOutbox(ctx, fetchImpl); } catch (e) { console.error('Fila do WhatsApp:', e); } finally { sending = false; }
+    try { await processOutbox(ctx, fetchImpl); } catch (e) { console.error('Fila do WhatsApp:', e); }
+    try { await processMail(ctx, fetchImpl); } catch (e) { console.error('Fila de e-mail:', e); } finally { sending = false; }
   }
   function tick() {
     try { if (runReminders(ctx)) changed(); } catch (e) { console.error('Lembretes:', e); }
@@ -165,8 +167,8 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
   route('GET', '/api/outbox', ({ user }) => {
     U.requireManager(user);
     return {
-      configured: configured(cfg), webhook: Boolean(cfg.wa.appSecret && cfg.wa.verifyToken), webhookUrl: `${cfg.appUrl}/webhook/whatsapp`,
-      items: db.all(`SELECT o.id,o.kind,o.status,o.error,o.attempts,o.created_at createdAt,o.updated_at updatedAt,o.task_id taskId,u.name,t.title
+      configured: configured(cfg), mailOn: mailConfigured(cfg) && getSettings(db).emailOn, webhook: Boolean(cfg.wa.appSecret && cfg.wa.verifyToken), webhookUrl: `${cfg.appUrl}/webhook/whatsapp`,
+      items: db.all(`SELECT o.id,o.kind,o.channel,o.status,o.error,o.attempts,o.created_at createdAt,o.updated_at updatedAt,o.task_id taskId,u.name,t.title
         FROM outbox o JOIN users u ON u.id=o.user_id JOIN tasks t ON t.id=o.task_id ORDER BY o.id DESC LIMIT 300`)
     };
   });
@@ -183,7 +185,7 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
     const b = await bodyJson(req);
     const int = (v, min, max, label) => Number.isInteger(v) && v >= min && v <= max ? v : fail(400, `${label}: use um número de ${min} a ${max}.`);
     const next = { company: text(b.company, 80, 'Empresa', { required: true }), remindersOn: Boolean(b.remindersOn), reminderHour: int(b.reminderHour, 0, 23, 'Horário'),
-      repeatDays: int(b.repeatDays, 1, 30, 'Intervalo'), maxOverdue: int(b.maxOverdue, 0, 100, 'Limite'), commentsWa: oneOf(b.commentsWa, ['todos', 'importantes', 'nenhum'], 'Comentários') };
+      repeatDays: int(b.repeatDays, 1, 30, 'Intervalo'), maxOverdue: int(b.maxOverdue, 0, 100, 'Limite'), commentsWa: oneOf(b.commentsWa, ['todos', 'importantes', 'nenhum'], 'Comentários'), emailOn: b.emailOn !== false };
     db.tx(() => Object.entries(next).forEach(([k, v]) => setSetting(db, k, v)));
     return { ok: true };
   });

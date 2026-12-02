@@ -20,13 +20,13 @@ const BACKOFF = [60e3, 5 * 60e3, 30 * 60e3, 2 * 3600e3];
 // Limites de taxa e indisponibilidade temporária da API.
 const RETRY_CODES = new Set([1, 2, 4, 80007, 130429, 131000, 131016, 131048, 131056, 133004]);
 
-function set(db, id, status, error = null, extra = {}) {
+export function set(db, id, status, error = null, extra = {}) {
   db.run('UPDATE outbox SET status=?,error=?,wamid=COALESCE(?,wamid),next_at=COALESCE(?,next_at),updated_at=? WHERE id=?',
     status, error, extra.wamid ?? null, extra.nextAt ?? null, Date.now(), id);
 }
 
 /** Confere no momento do envio se o aviso ainda faz sentido. */
-function obsolete(ctx, o, user) {
+export function obsolete(ctx, o, user) {
   const t = ctx.db.get('SELECT * FROM tasks WHERE id=?', o.task_id);
   if (!user?.active) return 'Pessoa desativada';
   if (!t || t.archived_at) return 'Tarefa arquivada';
@@ -46,7 +46,7 @@ function obsolete(ctx, o, user) {
 export async function processOutbox(ctx, fetchImpl = fetch) {
   const { db, cfg } = ctx;
   if (!configured(cfg)) return;
-  const due = db.all("SELECT id FROM outbox WHERE status='pendente' AND next_at<=? ORDER BY id LIMIT 20", Date.now());
+  const due = db.all("SELECT id FROM outbox WHERE status='pendente' AND channel='whatsapp' AND next_at<=? ORDER BY id LIMIT 20", Date.now());
   for (const { id } of due) {
     const o = db.get("SELECT * FROM outbox WHERE id=? AND status='pendente'", id);
     if (!o) continue;

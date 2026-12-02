@@ -387,3 +387,34 @@ test('tarefa guarda solicitante e classificação; sem solicitante usa quem crio
     assert.ok((await c('PATCH', `/api/tasks/${a.id}`, { requester: 'X' })).status >= 400, 'colaborador sem acesso não altera');
   } finally { await s.stop(); }
 });
+
+test('avisos de tarefa também saem por e-mail e respeitam a configuração', async () => {
+  const sent = [];
+  const fetchImpl = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response('{}', { status: 201 }); };
+  const s = await start({ BREVO_API_KEY: 'k', MAIL_FROM: 'a@b.com' }, { fetchImpl });
+  try {
+    const ana = await s.person('Ana Lima', 'comercial');
+    const st = ok(await s.admin('GET', '/api/state'));
+    const boardId = boardOf(st, 'comercial').id;
+    const t = ok(await s.admin('POST', '/api/tasks', { boardId, title: 'Proposta <x>', description: 'Enviar', requester: 'Paulo', priority: 'alta', due: addDays(today(), 2), assignees: [ana.id] }));
+    await s.app.flush();
+    const mails = sent.filter(m => m.to?.[0]?.email === 'ana@t.com');
+    assert.equal(mails.length, 1);
+    assert.match(mails[0].subject, /Nova tarefa para você/);
+    assert.ok(!mails[0].htmlContent.includes('<x>'), 'texto escapado');
+    assert.match(mails[0].htmlContent, /Urgente/);
+    // lembrete do dia gera e-mail com o mesmo fluxo
+    runReminders({ db: s.app.db, cfg: s.cfg }, Date.now());
+    ok(await s.admin('PATCH', `/api/tasks/${t.id}`, { due: addDays(today(), 5) }));
+    await s.app.flush();
+    assert.ok(sent.some(m => /Prazo alterado/.test(m.subject || '')));
+    // desligar nas configurações para de enviar
+    ok(await s.admin('PUT', '/api/settings', { company: 'X', remindersOn: true, reminderHour: 8, repeatDays: 3, maxOverdue: 5, commentsWa: 'importantes', emailOn: false }));
+    const before = sent.length;
+    ok(await s.admin('PATCH', `/api/tasks/${t.id}`, { due: addDays(today(), 9) }));
+    await s.app.flush();
+    assert.equal(sent.length, before);
+    const list = ok(await s.admin('GET', '/api/outbox')).items;
+    assert.ok(list.some(i => i.channel === 'email' && i.status === 'enviada'));
+  } finally { await s.stop(); }
+});
