@@ -53,12 +53,32 @@ export async function createUser(db, body, { mustChange = true } = {}) {
   const role = oneOf(body.role || 'colaborador', ['admin', 'gestor', 'colaborador'], 'Perfil');
   const team = oneOf(body.team, TEAMS, 'Equipe');
   const phone = normalizePhone(body.phone);
-  const hash = await hashPassword(body.password);
+  // Sem senha informada, a pessoa recebe um convite e cria a própria senha.
+  const hash = body.password ? await hashPassword(body.password) : `${crypto.randomBytes(16).toString('hex')}:${crypto.randomBytes(64).toString('hex')}`;
   if (db.get('SELECT 1 FROM users WHERE email=?', mail)) fail(409, 'Já existe uma conta com este e-mail.');
   const n = db.get('SELECT COUNT(*) n FROM users').n;
   const r = db.run('INSERT INTO users(name,email,pass_hash,role,team,phone,color,must_change,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
-    name, mail, hash, role, team, phone, COLORS[n % COLORS.length], mustChange ? 1 : 0, Date.now());
+    name, mail, hash, role, team, phone, COLORS[n % COLORS.length], mustChange && body.password ? 1 : 0, Date.now());
   return Number(r.lastInsertRowid);
+}
+
+export const INVITE_DAYS = 7;
+/** Gera um link de uso único. Só o hash do código fica guardado. */
+export function issueInvite(db, userId) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  db.run('UPDATE users SET invite_hash=?,invite_expires=?,invite_error=NULL WHERE id=?', sha(token), Date.now() + INVITE_DAYS * 864e5, userId);
+  return token;
+}
+export const inviteUser = (db, token) => typeof token === 'string' && token.length >= 20 && token.length <= 100
+  ? db.get('SELECT * FROM users WHERE invite_hash=? AND invite_expires>? AND active=1', sha(token), Date.now()) : undefined;
+export async function acceptInvite(db, token, password) {
+  const u = inviteUser(db, token) || fail(400, 'Este convite expirou ou já foi usado. Peça um novo ao administrador.');
+  const hash = await hashPassword(password);
+  db.tx(() => {
+    db.run('UPDATE users SET pass_hash=?,must_change=0,invite_hash=NULL,invite_expires=NULL WHERE id=? AND invite_hash=?', hash, u.id, sha(token));
+    db.run('DELETE FROM sessions WHERE user_id=?', u.id);
+  });
+  return u.id;
 }
 
 export function revokeConsent(db, user, detail) {

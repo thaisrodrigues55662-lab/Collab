@@ -20,6 +20,13 @@ services:
         value: "1"
       - key: SETUP_CODE    # código para criar a conta do administrador
         generateValue: true
+      # E-mail de convite (Brevo): preencha depois (docs/EMAIL.md)
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: MAIL_FROM_NAME
+        value: Collab
       # WhatsApp: deixe em branco por enquanto e preencha depois (docs/WHATSAPP.md)
       - key: WA_PHONE_NUMBER_ID
         sync: false

@@ -47,6 +47,9 @@ export function openDb(dataDir) {
   const raw = new DatabaseSync(path.join(dataDir, 'collab.db'));
   raw.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
   raw.exec(SCHEMA);
+  const have = new Set(raw.prepare('PRAGMA table_info(users)').all().map(c => c.name));
+  for (const [col, type] of [['invite_hash', 'TEXT'], ['invite_expires', 'INTEGER'], ['invite_sent_at', 'INTEGER'], ['invite_error', 'TEXT']])
+    if (!have.has(col)) raw.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);
   const cache = new Map();
   const st = sql => { let s = cache.get(sql); if (!s) cache.set(sql, s = raw.prepare(sql)); return s; };
   let depth = 0;

@@ -1,7 +1,7 @@
 import { S, UI, TEAMS, PRIO, URG, CAT, ROLES, $, esc, color, opt, opts, iso, addDays, fmt, fmtFull, when, size, manager, admin, user, userName, board, av, page, isTaskPage, header, taskArea, singleBoard, bars, attentionRows } from './views.js';
 
 const root = $('#root'), O = $('#overlay'), O2 = $('#overlay2');
-let modalHandler = null, openTask = null, events = null;
+let modalHandler = null, openTask = null, events = null, mailOn = false, inviteToken = '';
 const val = id => document.getElementById(id)?.value.trim() ?? '';
 const checked = id => Boolean(document.getElementById(id)?.checked);
 
@@ -24,17 +24,25 @@ async function boot() {
   const b = await api('GET', '/api/boot').catch(e => { root.innerHTML = `<div class="auth"><p>${esc(e.message)}</p></div>`; });
   if (!b) return;
   if (b.needsSetup) return auth('setup');
+  mailOn = b.mailOn;
+  const token = new URLSearchParams(location.search).get('convite');
+  if (token) {
+    const info = await api('POST', '/api/invite/check', { token }).catch(e => { history.replaceState(null, '', '/'); toast(e.message); });
+    if (info) { inviteToken = token; return auth('convite', info); }
+  }
   if (!b.me) return auth('login');
   if (b.me.mustChange) return auth('password');
   await load(); listen(); route();
 }
 function signedOut() { if (!S.data) return; S.data = null; events?.close(); events = null; closeAll(); auth('login'); }
-function auth(kind) {
+function auth(kind, info = {}) {
   const f = (id, label, type = 'text', extra = '') => `<label class="f">${label}<input id="${id}" type="${type}" required ${extra}></label>`;
   const teams = `<label class="f">Sua equipe<select id="a-team">${opts(TEAMS, 'administrativo')}</select></label>`;
   document.body.classList.add('scroll');
   root.innerHTML = `<div class="auth"><form data-auth="${kind}"><div class="brandrow"><img src="/logo.png" alt="Logo Collab"><b>Collab</b><p class="tag">Trabalhe conectado. Evolua juntos.</p></div>
-  ${kind === 'login' ? f('a-email', 'E-mail', 'email', 'autocomplete="username"') + f('a-pass', 'Senha', 'password', 'autocomplete="current-password"') + '<button class="pri">Entrar</button><p class="muted">Esqueceu a senha? Peça uma nova ao administrador.</p>'
+  ${kind === 'login' ? f('a-email', 'E-mail', 'email', 'autocomplete="username"') + f('a-pass', 'Senha', 'password', 'autocomplete="current-password"') + '<button class="pri">Entrar</button><p class="muted">Esqueceu a senha? ' + (mailOn ? '<button type="button" class="link" data-go="forgot">Receber link por e-mail</button>' : 'Peça uma nova ao administrador.') + '</p>'
+    : kind === 'forgot' ? '<h2>Esqueci minha senha</h2><p class="muted">Informe seu e-mail. Se ele estiver cadastrado, você receberá um link para criar uma nova senha.</p>' + f('a-email', 'E-mail', 'email', 'autocomplete="username"') + '<button class="pri">Enviar link</button><p><button type="button" class="link" data-go="login">Voltar para o login</button></p>'
+    : kind === 'convite' ? `<h2>Bem-vindo(a), ${esc(info.name)}!</h2><p class="muted">Crie a senha que você vai usar para entrar no Collab de ${esc(info.company)}.</p>` + f('a-pass', 'Senha (mínimo de 8 caracteres)', 'password', 'minlength="8" autocomplete="new-password"') + f('a-pass2', 'Repita a senha', 'password', 'minlength="8" autocomplete="new-password"') + '<button class="pri">Criar senha e entrar</button>'
     : kind === 'password' ? '<h2>Crie sua nova senha</h2><p class="muted">Você entrou com uma senha temporária.</p>' + f('a-current', 'Senha temporária', 'password') + f('a-pass', 'Nova senha (mínimo de 8 caracteres)', 'password', 'minlength="8" autocomplete="new-password"') + '<button class="pri">Salvar senha</button>'
     : '<h2>Primeiro acesso</h2><p class="muted">Crie a conta do administrador. O código de instalação aparece no terminal do servidor.</p>' + f('a-code', 'Código de instalação') + f('a-company', 'Nome da empresa') + f('a-name', 'Seu nome') + f('a-email', 'E-mail', 'email') + teams + f('a-pass', 'Senha (mínimo de 8 caracteres)', 'password', 'minlength="8" autocomplete="new-password"') + '<button class="pri">Criar conta</button>'}</form></div>`;
 }
@@ -390,24 +398,31 @@ async function archivedPage(view) {
   });
 }
 function peoplePage(view) {
-  view.innerHTML = `<div class="page"><div><button class="pri" data-a="person">Cadastrar pessoa</button></div><div class="plain scroll"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Equipe</th><th>WhatsApp</th><th></th></tr></thead><tbody>${S.data.users.map(u => `<tr><td>${av(u.id)} ${esc(u.name)}${u.active ? '' : ' <span class="chip late">Desativado</span>'}</td><td>${esc(u.email)}</td><td>${ROLES[u.role]}</td><td>${TEAMS[u.team][0]}</td><td>${esc(u.phone || '—')} ${u.whatsapp ? '<span class="chip ok">Autorizado</span>' : ''}</td><td><button data-a="person" data-id="${u.id}">Editar</button></td></tr>`).join('')}</tbody></table></div></div>`;
+  view.innerHTML = `<div class="page"><div><button class="pri" data-a="person">Cadastrar pessoa</button></div><div class="plain scroll"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Equipe</th><th>WhatsApp</th><th></th></tr></thead><tbody>${S.data.users.map(u => `<tr><td>${av(u.id)} ${esc(u.name)}${u.active ? '' : ' <span class="chip late">Desativado</span>'}${u.invite === 'pendente' ? ' <span class="chip">Convite pendente</span>' : u.invite === 'expirado' ? ' <span class="chip late">Convite expirado</span>' : ''}</td><td>${esc(u.email)}</td><td>${ROLES[u.role]}</td><td>${TEAMS[u.team][0]}</td><td>${esc(u.phone || '—')} ${u.whatsapp ? '<span class="chip ok">Autorizado</span>' : ''}</td><td><button data-a="person" data-id="${u.id}">Editar</button></td></tr>`).join('')}</tbody></table></div></div>`;
 }
 function personForm(id) {
   const u = user(id) || { role: 'colaborador', team: 'comercial', active: true };
-  const temp = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), n => 'abcdefghjkmnpqrstuvwxyz23456789'[n % 31]).join('');
   modal(`${head(id ? 'Editar pessoa' : 'Cadastrar pessoa')}<form data-m="ok" class="stack">${input('p-name', 'Nome', u.name, 'text', 'required maxlength="80"')}${input('p-email', 'E-mail', u.email, 'email', 'required')}
   ${field('Perfil', `<select id="p-role">${opts(ROLES, u.role)}</select>`)}${field('Equipe', `<select id="p-team">${opts(TEAMS, u.team)}</select>`)}${input('p-phone', 'WhatsApp com DDD', u.phone, 'tel')}
-  ${input('p-pass', id ? 'Nova senha temporária (deixe vazio para manter)' : 'Senha temporária (envie à pessoa)', id ? '' : temp(), 'text', 'minlength="8" autocomplete="off"')}
-  ${id ? `<label class="check"><input type="checkbox" id="p-active"${u.active ? ' checked' : ''}> Conta ativa</label>` : ''}<p class="muted">A autorização para receber WhatsApp é dada pela própria pessoa, em Minha conta.</p><button class="pri">Salvar</button></form>`, async act => {
+  ${id ? `<label class="check"><input type="checkbox" id="p-active"${u.active ? ' checked' : ''}> Conta ativa</label>` : ''}<p class="muted">${id ? '' : (mailOn ? 'A pessoa receberá um e-mail com um link para criar a própria senha. ' : 'O envio de e-mail não está configurado; você receberá o link para enviar à pessoa. ')}A autorização para receber WhatsApp é dada pela própria pessoa, em Minha conta.</p><button class="pri">${id ? 'Salvar' : 'Cadastrar e enviar convite'}</button></form>
+  ${id && u.active ? `<div class="box stack"><p class="muted">${u.invite === 'pendente' ? 'Esta pessoa ainda não criou a senha.' : 'Para criar uma nova senha de acesso, envie um novo link.'}</p><button type="button" data-a="reinvite" data-id="${id}">${u.invite ? 'Reenviar convite' : 'Enviar link de nova senha'}</button></div>` : ''}`, async act => {
     if (act !== 'ok') return;
     await run(async () => {
       const body = { name: val('p-name'), email: val('p-email'), role: val('p-role'), team: val('p-team'), phone: val('p-phone') };
-      if (val('p-pass')) body.password = val('p-pass');
       if (id) body.active = checked('p-active');
-      await api(id ? 'PATCH' : 'POST', '/api/users' + (id ? '/' + id : ''), body);
-      await load(); closeModal(); toast('Cadastro salvo.');
+      const r = await api(id ? 'PATCH' : 'POST', '/api/users' + (id ? '/' + id : ''), body);
+      await load(); closeModal();
+      if (r.invite) inviteResult(r.invite, body.email); else toast('Cadastro salvo.');
     });
   }, 'small');
+}
+/** Mostra o resultado do envio. Se o e-mail não saiu, o link fica disponível para o administrador enviar à pessoa. */
+function inviteResult(inv, mail) {
+  if (inv.sent) return toast(`Convite enviado para ${mail}.`);
+  O2.innerHTML = `<div class="modal small" role="dialog" aria-modal="true"><div class="row"><h2 class="sp">Convite criado</h2><button type="button" class="ghost" data-a="close2">Fechar</button></div><div class="stack">
+  <p>${mailOn ? 'Não foi possível enviar o e-mail' + (inv.error ? ` (${esc(inv.error)})` : '') + '.' : 'O envio de e-mail ainda não está configurado.'} Envie este link à pessoa por WhatsApp ou outro meio. Ele vale por 7 dias e só pode ser usado uma vez.</p>
+  <input id="inv-link" readonly value="${esc(inv.link)}"><button class="pri" type="button" data-a="copylink">Copiar link</button></div></div>`;
+  O2.hidden = false;
 }
 async function configPage(view) {
   await run(async () => {
@@ -451,18 +466,27 @@ document.addEventListener('click', e => {
   else if (a === 'notices') notices();
   else if (a === 'person') personForm(id ? +id : null);
   else if (a === 'dashuser') { dash.user = id; loadDash(); $('#view').scrollTop = 0; }
+  else if (a === 'reinvite') run(async () => { const r = await api('POST', `/api/users/${id}/invite`); await load(); inviteResult(r.invite, user(+id)?.email || ''); });
+  else if (a === 'copylink') { const i = $('#inv-link'); i.select(); navigator.clipboard?.writeText(i.value).then(() => toast('Link copiado.'), () => toast('Selecione o link e copie.')); }
   else if (a === 'retry') run(() => api('POST', `/api/outbox/${id}/retry`)).then(() => render());
   else if (a === 'logout') run(() => api('POST', '/api/logout')).then(signedOut);
 });
 // O endereço #tarefa-N muda via pushState; voltar no navegador fecha a janela.
 window.addEventListener('popstate', () => { if (!/^#tarefa-/.test(location.hash) && openTask) closeModal(); });
 
+document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) auth(g.dataset.go); });
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
   if (f.dataset.auth) return run(async () => {
     const kind = f.dataset.auth;
     if (kind === 'login') await api('POST', '/api/login', { email: val('a-email'), password: $('#a-pass').value });
     if (kind === 'setup') await api('POST', '/api/setup', { code: val('a-code'), company: val('a-company'), name: val('a-name'), email: val('a-email'), team: val('a-team'), password: $('#a-pass').value });
+    if (kind === 'forgot') { await api('POST', '/api/forgot', { email: val('a-email') }); toast('Se o e-mail estiver cadastrado, o link já está a caminho. Verifique também o spam.'); return auth('login'); }
+    if (kind === 'convite') {
+      if ($('#a-pass').value !== $('#a-pass2').value) throw new Error('As senhas não são iguais.');
+      await api('POST', '/api/invite/accept', { token: inviteToken, password: $('#a-pass').value });
+      inviteToken = ''; history.replaceState(null, '', '/');
+    }
     if (kind === 'password') await api('POST', '/api/password', { current: $('#a-current').value, password: $('#a-pass').value });
     await boot();
   });

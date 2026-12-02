@@ -306,3 +306,62 @@ test('quadros, automações, ordem e importação da versão anterior', async ()
     assert.equal((await s.admin('PATCH', `/api/tasks/abc`, {})).status, 404);
   } finally { await s.stop(); }
 });
+
+test('convite por e-mail: criar senha pelo link, reenvio e esqueci a senha', async () => {
+  const sent = [];
+  const fetchImpl = async (url, init) => { sent.push({ url, init, body: JSON.parse(init.body) }); return new Response('{}', { status: 201 }); };
+  const s = await start({ BREVO_API_KEY: 'chave-teste', MAIL_FROM: 'contato@empresa.com', APP_URL: 'https://collab.exemplo.com' }, { fetchImpl });
+  try {
+    const created = ok(await s.admin('POST', '/api/users', { name: 'Bruno <b>Souza', email: 'Bruno@t.com', team: 'comercial', role: 'gestor' }));
+    assert.equal(created.invite.sent, true);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].url, /api\.brevo\.com\/v3\/smtp\/email$/);
+    assert.equal(sent[0].init.headers['api-key'], 'chave-teste');
+    assert.equal(sent[0].body.to[0].email, 'bruno@t.com');
+    assert.ok(!sent[0].body.htmlContent.includes('<b>Souza'), 'nome escapado no HTML');
+    const link = created.invite.link;
+    assert.ok(link.startsWith('https://collab.exemplo.com/?convite='));
+    assert.ok(sent[0].body.textContent.includes(link));
+    const token = new URL(link).searchParams.get('convite');
+
+    const c = s.client();
+    assert.equal((await c('POST', '/api/login', { email: 'bruno@t.com', password: 'qualquer-senha' })).status, 401, 'sem senha, não entra');
+    assert.equal((await c('POST', '/api/invite/check', { token: 'x'.repeat(43) })).status, 400);
+    assert.equal(ok(await c('POST', '/api/invite/check', { token })).name, 'Bruno <b>Souza');
+    assert.equal((await c('POST', '/api/invite/accept', { token, password: 'curta' })).status, 400);
+    ok(await c('POST', '/api/invite/accept', { token, password: 'minha-senha-1' }));
+    const st = ok(await c('GET', '/api/state'));
+    assert.equal(st.me.role, 'gestor');
+    assert.equal((await c('POST', '/api/invite/accept', { token, password: 'outra-senha-2' })).status, 400, 'link de uso único');
+    const login = s.client();
+    ok(await login('POST', '/api/login', { email: 'bruno@t.com', password: 'minha-senha-1' }));
+
+    // painel do administrador mostra convite pendente até a senha ser criada
+    const d = ok(await s.admin('POST', '/api/users', { name: 'Carla', email: 'carla@t.com', team: 'marketing' }));
+    const list = ok(await s.admin('GET', '/api/state')).users;
+    assert.equal(list.find(u => u.email === 'carla@t.com').invite, 'pendente');
+    assert.equal(list.find(u => u.email === 'bruno@t.com').invite, null);
+    assert.equal((await login('POST', `/api/users/${d.id}/invite`)).status, 403, 'só administrador reenvia');
+    const again = ok(await s.admin('POST', `/api/users/${d.id}/invite`));
+    assert.notEqual(again.invite.link, d.invite.link);
+    assert.equal((await s.client()('POST', '/api/invite/check', { token: new URL(d.invite.link).searchParams.get('convite') })).status, 400, 'convite antigo deixa de valer');
+
+    // esqueci a senha: resposta igual para qualquer e-mail, e-mail só sai para cadastrados
+    const before = sent.length;
+    ok(await s.client()('POST', '/api/forgot', { email: 'naoexiste@t.com' }));
+    ok(await s.client()('POST', '/api/forgot', { email: 'bruno@t.com' }));
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(sent.length, before + 1);
+    assert.match(sent.at(-1).body.subject, /nova senha/i);
+  } finally { await s.stop(); }
+});
+
+test('convite sem e-mail configurado devolve o link ao administrador', async () => {
+  const s = await start();
+  try {
+    const r = ok(await s.admin('POST', '/api/users', { name: 'Dani', email: 'dani@t.com', team: 'comercial' }));
+    assert.equal(r.invite.sent, false);
+    assert.match(r.invite.link, /\?convite=/);
+    assert.equal(ok(await s.admin('GET', '/api/state')).mailOn, false);
+  } finally { await s.stop(); }
+});

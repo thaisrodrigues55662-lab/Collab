@@ -12,6 +12,7 @@ import { processOutbox, recoverOutbox, verifySignature, handleWebhook } from './
 import { configured, hasConsent } from './notify.js';
 import { dashboard } from './dashboard.js';
 import { importLegacy } from './import.js';
+import { sendMail, inviteMail, mailConfigured } from './mail.js';
 
 const PUBLIC = new URL('../public/', import.meta.url);
 const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/views.js': ['views.js', 'text/javascript; charset=utf-8'],
@@ -73,8 +74,15 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
   // Para ações com limite simples (configuração inicial e troca de senha).
   const throttle = key => { blocked(key, 8); hit(key); };
 
+  /** Gera o link e envia o e-mail. O link também volta ao administrador, para o caso de o e-mail não chegar. */
+  async function invite(u, reset = false) {
+    const link = `${cfg.appUrl}/?convite=${U.issueInvite(db, u.id)}`;
+    const r = await sendMail(cfg, fetchImpl, { to: u.email, ...inviteMail({ company: getSettings(db).company, name: u.name, link, days: U.INVITE_DAYS, reset }) });
+    db.run('UPDATE users SET invite_sent_at=?,invite_error=? WHERE id=?', r.ok ? Date.now() : null, r.ok ? null : r.error, u.id);
+    return { sent: r.ok, error: r.error || null, link: reset ? undefined : link };
+  }
   const publicUser = (u, viewer) => ({ id: u.id, name: u.name, team: u.team, role: u.role, color: u.color, active: Boolean(u.active),
-    ...(viewer.role === 'admin' ? { email: u.email, phone: u.phone } : {}), ...(U.isManager(viewer) ? { whatsapp: hasConsent(u) } : {}) });
+    ...(viewer.role === 'admin' ? { email: u.email, phone: u.phone, invite: u.invite_hash ? (u.invite_expires > Date.now() ? 'pendente' : 'expirado') : null } : {}), ...(U.isManager(viewer) ? { whatsapp: hasConsent(u) } : {}) });
   const meOut = u => ({ id: u.id, name: u.name, email: u.email, role: u.role, team: u.team, phone: u.phone, optin: hasConsent(u), mustChange: Boolean(u.must_change) });
 
   function state(user) {
@@ -84,7 +92,7 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
     const s = getSettings(db);
     return {
       me: meOut(user), today: localDate(Date.now(), cfg.tz), tz: cfg.tz, company: s.company, maxUploadMb: Math.round(cfg.maxUpload / 1048576), consentText: U.consentText(db),
-      users: db.all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map(u => publicUser(u, user)),
+      mailOn: mailConfigured(cfg), users: db.all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map(u => publicUser(u, user)),
       boards: db.all('SELECT * FROM boards WHERE archived_at IS NULL ORDER BY id').filter(b => manager || visible.has(b.id)).map(T.boardOut),
       tasks,
       notices: db.all('SELECT id,task_id taskId,type,text,at,read_at readAt FROM notices WHERE user_id=? ORDER BY id DESC LIMIT 60', user.id)
@@ -140,7 +148,17 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
   route('POST', '/api/boards', async ({ user, req }) => ({ id: T.createBoard(db, user, await bodyJson(req)) }));
   route('PATCH', '/api/boards/:id', async ({ user, req, id }) => { T.updateBoard(ctx, user, id, await bodyJson(req)); return { ok: true }; });
   route('DELETE', '/api/boards/:id', ({ user, id }) => { T.archiveBoard(db, user, id); return { ok: true }; });
-  route('POST', '/api/users', async ({ user, req }) => { U.requireAdmin(user); return { id: await U.createUser(db, await bodyJson(req)) }; });
+  route('POST', '/api/users', async ({ user, req }) => {
+    U.requireAdmin(user);
+    const b = await bodyJson(req);
+    const id = await U.createUser(db, b);
+    return { id, ...(b.password ? {} : { invite: await invite(db.get('SELECT * FROM users WHERE id=?', id)) }) };
+  });
+  route('POST', '/api/users/:id/invite', async ({ user, id }) => {
+    U.requireAdmin(user);
+    const u = db.get('SELECT * FROM users WHERE id=? AND active=1', id) || fail(404, 'Pessoa não encontrada ou desativada.');
+    return { invite: await invite(u) };
+  });
   route('PATCH', '/api/users/:id', async ({ user, req, id }) => { await U.updateUser(db, user, id, await bodyJson(req)); return { ok: true }; });
   route('POST', '/api/notices/read', ({ user }) => { db.run('UPDATE notices SET read_at=? WHERE user_id=? AND read_at IS NULL', Date.now(), user.id); return { ok: true }; });
   route('GET', '/api/dashboard', ({ user, query }) => dashboard(ctx, user, query));
@@ -207,7 +225,7 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
     const token = tokenOf(req);
     const hasUsers = () => Boolean(db.get('SELECT 1 FROM users LIMIT 1'));
 
-    if (p === '/api/boot' && req.method === 'GET') { const u = U.sessionUser(db, token); return send(res, 200, { needsSetup: !hasUsers(), me: u ? meOut(u) : null }); }
+    if (p === '/api/boot' && req.method === 'GET') { const u = U.sessionUser(db, token); return send(res, 200, { needsSetup: !hasUsers(), mailOn: mailConfigured(cfg), me: u ? meOut(u) : null }); }
     if (p === '/api/setup' && req.method === 'POST') {
       const b = await bodyJson(req);
       throttle('setup:' + ip);
@@ -218,6 +236,27 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
       if (db.get('SELECT COUNT(*) n FROM users').n > 1) { db.run('DELETE FROM users WHERE id=?', id); fail(409, 'A configuração inicial já foi feita.'); }
       setSetting(db, 'company', company);
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookie(U.createSession(db, id), U.SESSION_DAYS * 86400) });
+    }
+    if (p === '/api/invite/check' && req.method === 'POST') {
+      const b = await bodyJson(req);
+      throttle('convite:' + ip);
+      const u = U.inviteUser(db, b.token) || fail(400, 'Este convite expirou ou já foi usado. Peça um novo ao administrador.');
+      return send(res, 200, { name: u.name, company: getSettings(db).company });
+    }
+    if (p === '/api/invite/accept' && req.method === 'POST') {
+      const b = await bodyJson(req);
+      throttle('convite:' + ip);
+      const id = await U.acceptInvite(db, b.token, b.password);
+      return send(res, 200, { ok: true }, { 'Set-Cookie': cookie(U.createSession(db, id), U.SESSION_DAYS * 86400) });
+    }
+    if (p === '/api/forgot' && req.method === 'POST') {
+      // Resposta sempre igual, para não revelar quais e-mails existem.
+      const b = await bodyJson(req);
+      const mail = String(b.email || '').trim().toLowerCase().slice(0, 200);
+      blocked(`forgot:${ip}`, 10); hit(`forgot:${ip}`); blocked(`forgot:${mail}`, 3); hit(`forgot:${mail}`);
+      const u = mailConfigured(cfg) && db.get('SELECT * FROM users WHERE email=? AND active=1', mail);
+      if (u) invite(u, true).catch(e => console.error('Convite:', e));
+      return send(res, 200, { ok: true });
     }
     if (p === '/api/login' && req.method === 'POST') {
       const b = await bodyJson(req);

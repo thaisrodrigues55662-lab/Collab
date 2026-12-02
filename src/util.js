@@ -34,3 +34,5 @@ export function text(value, max, label, { required = false } = {}) {
 }
 export const oneOf = (value, list, label) => list.includes(value) ? value : fail(400, `${label}: valor inválido.`);
 export const json = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
+
+export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
