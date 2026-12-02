@@ -47,11 +47,13 @@ export function normalizePhone(value) {
 }
 const email = v => { const e = text(v, 200, 'E-mail', { required: true }).toLowerCase(); return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : fail(400, 'E-mail inválido.'); };
 
+/** Gestor e administrador podem atuar em todas as equipes ('todas'); colaborador precisa de uma equipe. */
+export const teamFor = (role, value) => value === 'todas' ? (role === 'colaborador' ? fail(400, 'Colaborador precisa de uma equipe específica.') : 'todas') : oneOf(value, TEAMS, 'Equipe');
 export async function createUser(db, body, { mustChange = true } = {}) {
   const name = text(body.name, 80, 'Nome', { required: true });
   const mail = email(body.email);
   const role = oneOf(body.role || 'colaborador', ['admin', 'gestor', 'colaborador'], 'Perfil');
-  const team = oneOf(body.team, TEAMS, 'Equipe');
+  const team = teamFor(role, body.team);
   const phone = normalizePhone(body.phone);
   // Sem senha informada, a pessoa recebe um convite e cria a própria senha.
   const hash = body.password ? await hashPassword(body.password) : `${crypto.randomBytes(16).toString('hex')}:${crypto.randomBytes(64).toString('hex')}`;
@@ -95,7 +97,7 @@ export async function updateUser(db, actor, id, body) {
   if (body.name !== undefined) next.name = text(body.name, 80, 'Nome', { required: true });
   if (body.email !== undefined) next.email = email(body.email);
   if (body.role !== undefined) next.role = oneOf(body.role, ['admin', 'gestor', 'colaborador'], 'Perfil');
-  if (body.team !== undefined) next.team = oneOf(body.team, TEAMS, 'Equipe');
+  if (body.team !== undefined || body.role !== undefined) next.team = teamFor(next.role, body.team ?? next.team);
   if (body.phone !== undefined) next.phone = normalizePhone(body.phone);
   if (body.active !== undefined) next.active = body.active ? 1 : 0;
   const hash = body.password ? await hashPassword(body.password) : null;

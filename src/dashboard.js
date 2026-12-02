@@ -48,7 +48,7 @@ export function dashboard({ db, cfg }, actor, query, now = Date.now()) {
   };
   const users = db.all('SELECT id,name,team,active FROM users')
     .map(u => ({ id: u.id, name: u.name, team: u.team, active: Boolean(u.active), ...count(items.filter(i => i.assignees.includes(u.id))) }))
-    .filter(u => userFilter ? u.id === userFilter : u.total > 0 || (u.active && (!query.team || u.team === query.team)));
+    .filter(u => userFilter ? u.id === userFilter : u.total > 0 || (u.active && (!query.team || u.team === query.team || u.team === 'todas')));
 
   const span = daysBetween(from, to) + 1;
   const unit = span <= 31 ? 'dia' : span <= 182 ? 'semana' : 'mes';

@@ -21,6 +21,7 @@ export const fmtFull = s => s ? s.split('-').reverse().join('/') : 'sem prazo';
 export const when = ms => new Date(ms).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: S.data.tz });
 export const size = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
 
+export const teamName = t => t === 'todas' ? 'Todas as equipes' : (TEAMS[t]?.[0] ?? '');
 export const manager = () => S.data.me.role !== 'colaborador';
 export const admin = () => S.data.me.role === 'admin';
 export const user = id => S.data.users.find(u => u.id === id);

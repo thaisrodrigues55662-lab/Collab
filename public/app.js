@@ -1,4 +1,4 @@
-import { S, UI, TEAMS, PRIO, URG, CAT, ROLES, $, esc, color, opt, opts, iso, addDays, fmt, fmtFull, when, size, manager, admin, user, userName, board, REP, TAG_COLORS, isReview, av, page, isTaskPage, header, taskArea, singleBoard, bars, attentionRows } from './views.js';
+import { S, UI, TEAMS, PRIO, URG, CAT, ROLES, $, esc, color, opt, opts, iso, addDays, fmt, fmtFull, when, size, manager, admin, user, userName, board, teamName, REP, TAG_COLORS, isReview, av, page, isTaskPage, header, taskArea, singleBoard, bars, attentionRows } from './views.js';
 
 const root = $('#root'), O = $('#overlay'), O2 = $('#overlay2');
 let modalHandler = null, openTask = null, events = null, mailOn = false, inviteToken = '';
@@ -297,7 +297,7 @@ function newTask(preset = {}) {
   <div class="fields">${field('Classificação da demanda *', `<select id="n-prio" required>${opt('', 'Escolha…', '')}${opt('baixa', 'Baixa', '')}${opt('media', 'Média', '')}${opt('alta', 'Urgente', '')}</select>`)}
   ${input('n-due', 'Data de entrega *', preset.due || '', 'date', 'required')}${field('Repetir', `<select id="n-rep">${opts(REP, '')}</select>`)}
   ${field('Quem passou a demanda *', `<input id="n-req" required maxlength="80" list="n-req-list" autocomplete="off" placeholder="Nome de quem pediu"><datalist id="n-req-list">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`)}</div>
-  <div><div class="lbl">${mgr ? 'Responsável pela tarefa * (de qualquer equipe)' : 'Responsável: você'}</div><div class="pick">${S.data.users.filter(u => u.active && (mgr || u.id === S.data.me.id)).map(u => `<button type="button" data-m="pick" data-id="${u.id}" class="${chosen.has(u.id) ? 'on' : ''}" aria-pressed="${chosen.has(u.id)}">${av(u.id)}${esc(u.name)} <span class="muted">· ${TEAMS[u.team][0]}</span></button>`).join('')}</div></div>
+  <div><div class="lbl">${mgr ? 'Responsável pela tarefa * (de qualquer equipe)' : 'Responsável: você'}</div><div class="pick">${S.data.users.filter(u => u.active && (mgr || u.id === S.data.me.id)).map(u => `<button type="button" data-m="pick" data-id="${u.id}" class="${chosen.has(u.id) ? 'on' : ''}" aria-pressed="${chosen.has(u.id)}">${av(u.id)}${esc(u.name)} <span class="muted">· ${teamName(u.team)}</span></button>`).join('')}</div></div>
   <div class="fields">${field('Equipe e quadro', `<select id="n-board" data-k="board">${myBoards.map(b => opt(b.id, `${TEAMS[b.team][0]} · ${b.name}`, def)).join('')}</select>`)}
   ${field('Status inicial', `<select id="n-col">${cols(def)}</select>`)}${input('n-start', 'Início (opcional)', '', 'date')}</div>
   ${field('Anexos (opcional)', '<input type="file" id="n-files" multiple>')}<button class="pri" id="n-send">Criar tarefa</button></form>`, async (act, el) => {
@@ -425,12 +425,12 @@ async function archivedPage(view) {
   });
 }
 function peoplePage(view) {
-  view.innerHTML = `<div class="page"><div><button class="pri" data-a="person">Cadastrar pessoa</button></div><div class="plain scroll"><table class="ppl"><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Equipe</th><th>WhatsApp</th><th></th></tr></thead><tbody>${S.data.users.map(u => `<tr><td>${av(u.id)} ${esc(u.name)}${u.active ? '' : ' <span class="chip late">Desativado</span>'}${u.invite === 'pendente' ? ' <span class="chip">Convite pendente</span>' : u.invite === 'expirado' ? ' <span class="chip late">Convite expirado</span>' : ''}</td><td>${esc(u.email)}</td><td>${ROLES[u.role]}</td><td>${TEAMS[u.team][0]}</td><td>${esc(u.phone || '—')} ${u.whatsapp ? '<span class="chip ok">Autorizado</span>' : ''}</td><td><button data-a="person" data-id="${u.id}">Editar</button></td></tr>`).join('')}</tbody></table></div></div>`;
+  view.innerHTML = `<div class="page"><div><button class="pri" data-a="person">Cadastrar pessoa</button></div><div class="plain scroll"><table class="ppl"><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Equipe</th><th>WhatsApp</th><th></th></tr></thead><tbody>${S.data.users.map(u => `<tr><td>${av(u.id)} ${esc(u.name)}${u.active ? '' : ' <span class="chip late">Desativado</span>'}${u.invite === 'pendente' ? ' <span class="chip">Convite pendente</span>' : u.invite === 'expirado' ? ' <span class="chip late">Convite expirado</span>' : ''}</td><td>${esc(u.email)}</td><td>${ROLES[u.role]}</td><td>${teamName(u.team)}</td><td>${esc(u.phone || '—')} ${u.whatsapp ? '<span class="chip ok">Autorizado</span>' : ''}</td><td><button data-a="person" data-id="${u.id}">Editar</button></td></tr>`).join('')}</tbody></table></div></div>`;
 }
 function personForm(id) {
   const u = user(id) || { role: 'colaborador', team: 'comercial', active: true };
   modal(`${head(id ? 'Editar pessoa' : 'Cadastrar pessoa')}<form data-m="ok" class="stack">${input('p-name', 'Nome', u.name, 'text', 'required maxlength="80"')}${input('p-email', 'E-mail', u.email, 'email', 'required')}
-  ${field('Perfil', `<select id="p-role">${opts(ROLES, u.role)}</select>`)}${field('Equipe', `<select id="p-team">${opts(TEAMS, u.team)}</select>`)}${input('p-phone', 'WhatsApp com DDD', u.phone, 'tel')}
+  ${field('Perfil', `<select id="p-role">${opts(ROLES, u.role)}</select>`)}${field('Equipe', `<select id="p-team">${opts(TEAMS, u.team)}<option value="todas"${u.team === 'todas' ? ' selected' : ''}>Todas as equipes (só gestor e administrador)</option></select>`)}${input('p-phone', 'WhatsApp com DDD', u.phone, 'tel')}
   ${id ? `<label class="check"><input type="checkbox" id="p-active"${u.active ? ' checked' : ''}> Conta ativa</label>` : ''}<p class="muted">${id ? '' : (mailOn ? 'A pessoa receberá um e-mail com um link para criar a própria senha. ' : 'O envio de e-mail não está configurado; você receberá o link para enviar à pessoa. ')}A autorização para receber WhatsApp é dada pela própria pessoa, em Minha conta.</p><button class="pri">${id ? 'Salvar' : 'Cadastrar e enviar convite'}</button></form>
   ${id && u.active ? `<div class="box stack"><p class="muted">${u.invite === 'pendente' ? 'Esta pessoa ainda não criou a senha.' : 'Para criar uma nova senha de acesso, envie um novo link.'}</p><button type="button" data-a="reinvite" data-id="${id}">${u.invite ? 'Reenviar convite' : 'Enviar link de nova senha'}</button></div>` : ''}`, async act => {
     if (act !== 'ok') return;
@@ -530,7 +530,7 @@ document.addEventListener('submit', async e => {
     let b = singleBoard(), colId = key;
     if (key.startsWith('cat-')) {
       const cat = key.slice(4), team = p.team || UI.f.team || (p.kind === 'pessoa' ? user(p.who).team : S.data.me.team);
-      b = S.data.boards.find(x => x.team === team && x.columns.some(c => c.category === cat)); colId = b?.columns.find(c => c.category === cat).id;
+      b = S.data.boards.find(x => (team === 'todas' || x.team === team) && x.columns.some(c => c.category === cat)); colId = b?.columns.find(c => c.category === cat).id;
     }
     if (!b) return toast('Crie um quadro com essa etapa para a equipe.');
     const assignees = p.kind === 'pessoa' ? [p.who] : p.kind === 'meu' ? [S.data.me.id] : [];

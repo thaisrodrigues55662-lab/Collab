@@ -112,7 +112,7 @@ export function createTask(ctx, actor, body) {
     logStatus(db, id, column.category, f.due, now);
     const { task } = access(db, actor, id);
     for (const u of assignees) notifyAssigned(ctx, u, task, actor);
-    if (own) for (const m of db.all("SELECT id FROM users WHERE active=1 AND role='gestor' AND team=? AND id<>?", board.team, actor.id)) addNotice(db, m.id, id, 'atribuicao', `${actor.name} criou a tarefa: ${f.title}`);
+    if (own) for (const m of db.all("SELECT id FROM users WHERE active=1 AND role='gestor' AND (team=? OR team='todas') AND id<>?", board.team, actor.id)) addNotice(db, m.id, id, 'atribuicao', `${actor.name} criou a tarefa: ${f.title}`);
     return id;
   });
 }
@@ -253,7 +253,7 @@ function reviewers(db, task, board, actor) {
   const mgr = db.all("SELECT * FROM users WHERE active=1 AND role IN ('admin','gestor')").filter(u => u.id !== actor.id);
   const creator = mgr.find(u => u.id === task.createdBy);
   if (creator) return [creator.id];
-  const team = mgr.filter(u => u.team === board.team);
+  const team = mgr.filter(u => u.team === board.team || u.team === 'todas');
   return (team.length ? team : mgr).map(u => u.id);
 }
 function notifyReviewers(ctx, task, board, actor) {

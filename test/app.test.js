@@ -531,3 +531,22 @@ test('colaborador cria as próprias tarefas; etiquetas têm cor', async () => {
     assert.equal(ok(await caio('GET', `/api/tasks/${t2}`)).canEditOwn, false);
   } finally { await s.stop(); }
 });
+
+test('gestor pode ser de todas as equipes; colaborador não', async () => {
+  const s = await start({ BREVO_API_KEY: 'k', MAIL_FROM: 'a@b.com' }, { fetchImpl: async () => new Response('{}', { status: 201 }) });
+  try {
+    const g = ok(await s.admin('POST', '/api/users', { name: 'Gil Todas', email: 'gil@t.com', team: 'todas', role: 'gestor', password: 'temporaria1' }));
+    assert.equal((await s.admin('POST', '/api/users', { name: 'Col', email: 'col@t.com', team: 'todas', role: 'colaborador', password: 'temporaria1' })).status, 400);
+    const col = ok(await s.admin('POST', '/api/users', { name: 'Caio Col', email: 'caio@t.com', team: 'marketing', role: 'colaborador', password: 'temporaria1' }));
+    assert.equal((await s.admin('PATCH', `/api/users/${g.id}`, { role: 'colaborador' })).status, 400, 'não vira colaborador sem equipe');
+    assert.equal((await s.admin('PATCH', `/api/users/${col.id}`, { team: 'todas' })).status, 400);
+    const st = ok(await s.admin('GET', '/api/state'));
+    assert.equal(st.users.find(u => u.id === g.id).team, 'todas');
+    // gestor de todas as equipes recebe aviso de revisão de qualquer quadro
+    const b = boardOf(st, 'marketing'); const rev = b.columns.find(c => c.review);
+    const t = ok(await s.admin('POST', '/api/tasks', { boardId: b.id, title: 'x', assignees: [col.id] }));
+    await s.admin('PATCH', `/api/tasks/${t.id}`, { colId: rev.id });
+    const gc = s.client(); await gc('POST', '/api/login', { email: 'gil@t.com', password: 'temporaria1' }); await gc('POST', '/api/password', { current: 'temporaria1', password: 'senha-forte-3' });
+    assert.ok(ok(await gc('GET', '/api/state')).notices.some(n => n.type === 'revisao'), 'gestor de todas as equipes avisado');
+  } finally { await s.stop(); }
+});
