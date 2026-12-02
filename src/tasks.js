@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { fail, text, oneOf, isDate, json, brDate, localDate, TEAMS, TEAM_NAMES, isReviewCol, PRIORITIES, URGENCIES, CATEGORIES, COLORS } from './util.js';
+import { fail, text, oneOf, isDate, json, brDate, localDate, addDays, daysBetween, TEAMS, TEAM_NAMES, REPEATS, nextDue, isReviewCol, PRIORITIES, URGENCIES, CATEGORIES, COLORS } from './util.js';
 import { isManager, requireManager } from './users.js';
 import { notifyAssigned, notifyDue, notifyComment, notifyReview, addNotice } from './notify.js';
 
@@ -30,7 +30,7 @@ const columnOf = (board, id) => board.columns.find(c => c.id === id) || board.co
 const people = (db, taskId) => db.all('SELECT user_id,kind FROM task_users WHERE task_id=?', taskId);
 export function taskOut(t, board, links) {
   const column = columnOf(board, t.col_id);
-  return { id: t.id, boardId: t.board_id, team: board.team, colId: column.id, category: column.category, title: t.title, description: t.description, requester: t.requester || '',
+  return { id: t.id, boardId: t.board_id, team: board.team, colId: column.id, category: column.category, title: t.title, description: t.description, requester: t.requester || '', repeat: t.repeat_rule || '',
     priority: t.priority, urgency: t.urgency, start: t.start, due: t.due, tags: json(t.tags, []), checklist: json(t.checklist, []), pos: t.pos,
     createdBy: t.created_by, createdAt: t.created_at, updatedAt: t.updated_at, completedAt: t.completed_at, archived: Boolean(t.archived_at),
     assignees: links.filter(l => l.kind === 'responsavel').map(l => l.user_id), participants: links.filter(l => l.kind === 'participante').map(l => l.user_id) };
@@ -54,7 +54,7 @@ export function listTasks(db, user, { archived = false } = {}) {
   const links = new Map();
   for (const l of db.all('SELECT * FROM task_users')) { if (!links.has(l.task_id)) links.set(l.task_id, []); links.get(l.task_id).push(l); }
   const counts = new Map();
-  for (const r of db.all('SELECT task_id, COUNT(*) n FROM comments GROUP BY task_id')) counts.set(r.task_id, { comments: r.n, files: 0 });
+  for (const r of db.all('SELECT task_id, COUNT(*) n FROM comments WHERE deleted_at IS NULL GROUP BY task_id')) counts.set(r.task_id, { comments: r.n, files: 0 });
   for (const r of db.all('SELECT task_id, COUNT(*) n FROM files WHERE removed_at IS NULL GROUP BY task_id')) counts.set(r.task_id, { comments: 0, ...counts.get(r.task_id), files: r.n });
   return rows.map(t => ({ ...taskOut(t, boards.get(t.board_id), links.get(t.id) || []), commentCount: counts.get(t.id)?.comments || 0, fileCount: counts.get(t.id)?.files || 0 }));
 }
@@ -72,6 +72,7 @@ function fields(body) {
   if (body.title !== undefined) out.title = text(body.title, 200, 'Nome da tarefa', { required: true });
   if (body.description !== undefined) out.description = text(body.description, 10000, 'Descrição');
   if (body.requester !== undefined) out.requester = text(body.requester, 80, 'Quem passou a demanda');
+  if (body.repeat !== undefined) out.repeat_rule = oneOf(body.repeat, Object.keys(REPEATS), 'Repetição');
   if (body.priority !== undefined) out.priority = oneOf(body.priority, Object.keys(PRIORITIES), 'Prioridade');
   if (body.urgency !== undefined) out.urgency = oneOf(body.urgency, Object.keys(URGENCIES), 'Urgência');
   for (const [k, label] of [['start', 'Início'], ['due', 'Prazo']]) if (body[k] !== undefined) out[k] = body[k] === '' || isDate(body[k]) ? body[k] : fail(400, `${label}: data inválida.`);
@@ -102,6 +103,7 @@ export function createTask(ctx, actor, body) {
     const id = Number(db.run(`INSERT INTO tasks(board_id,col_id,title,description,requester,priority,urgency,start,due,tags,checklist,pos,created_by,created_at,updated_at,completed_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, board.id, column.id, f.title, f.description, f.requester, f.priority, f.urgency, f.start, f.due, f.tags, f.checklist, now, actor.id, now, now,
       column.category === 'concluida' ? now : null).lastInsertRowid);
+    if (f.repeat_rule) { if (!f.due) fail(400, 'Para repetir, informe o prazo de entrega.'); db.run('UPDATE tasks SET repeat_rule=? WHERE id=?', f.repeat_rule, id); }
     for (const u of assignees) db.run("INSERT INTO task_users(task_id,user_id,kind) VALUES(?,?,'responsavel')", id, u);
     event(db, id, actor.id, 'criacao', `Tarefa criada por ${actor.name} em ${board.name} / ${column.name}. Prazo: ${brDate(f.due)}.`);
     if (assignees.length) event(db, id, actor.id, 'responsavel', `Responsáveis: ${names(db, assignees)}.`);
@@ -170,6 +172,8 @@ export function updateTask(ctx, actor, id, body) {
     if (changed('description')) say('alteracao', `alterou a descrição. Texto anterior: “${old.description || 'vazio'}”`);
     if (changed('requester')) say('alteracao', `mudou quem passou a demanda: ${old.requester || 'não informado'} → ${f.requester || 'não informado'}.`);
     if (changed('priority')) say('alteracao', `mudou a classificação: ${PRIORITIES[old.priority]} → ${PRIORITIES[f.priority]}.`);
+    if (changed('repeat_rule')) say('alteracao', `mudou a repetição: ${REPEATS[old.repeat || '']} → ${REPEATS[f.repeat_rule]}.`);
+    if ((f.repeat_rule ?? old.repeat) && !(f.due ?? old.due)) fail(400, 'Para repetir, informe o prazo de entrega.');
     if (changed('urgency')) say('alteracao', `mudou a urgência: ${URGENCIES[old.urgency]} → ${URGENCIES[f.urgency]}.`);
     if (changed('start')) say('alteracao', `mudou o início: ${brDate(old.start)} → ${brDate(f.start)}.`);
     if (changed('due')) say('prazo', `mudou o prazo: ${brDate(old.due)} → ${brDate(f.due)}.`);
@@ -210,9 +214,35 @@ export function updateTask(ctx, actor, id, body) {
     if (after.category !== old.category) {
       // Quem criou a tarefa acompanha a conclusão feita por outra pessoa.
       if (after.category === 'concluida' && after.createdBy !== actor.id) addNotice(db, after.createdBy, id, 'status', `${actor.name} concluiu: ${after.title}`);
+      if (after.category === 'concluida') spawnNext(ctx, id, actor);
       if (after.category === 'concluida') db.run("UPDATE outbox SET status='cancelada',error='Tarefa concluída',updated_at=? WHERE task_id=? AND kind IN ('lembrete','atraso') AND status='pendente'", Date.now(), id);
     }
   });
+}
+
+/** Quando uma tarefa que se repete é concluída, cria a próxima (uma única vez por tarefa). */
+function spawnNext(ctx, id, actor) {
+  const { db } = ctx;
+  const t = db.get('SELECT * FROM tasks WHERE id=?', id);
+  if (!t || !t.repeat_rule || t.repeated_at || !t.due) return;
+  const board = getBoard(db, t.board_id);
+  const column = board.columns.find(c => c.category === 'pendente') || board.columns.find(c => c.category !== 'concluida');
+  const now = Date.now();
+  let due = nextDue(t.due, t.repeat_rule);
+  const today = localDate(now, ctx.cfg.tz);
+  while (due < today) due = nextDue(due, t.repeat_rule);
+  const start = t.start && t.due >= t.start ? addDays(due, -daysBetween(t.start, t.due)) : '';
+  const checklist = JSON.stringify(json(t.checklist, []).map(i => ({ ...i, ok: false })));
+  const nid = Number(db.run(`INSERT INTO tasks(board_id,col_id,title,description,requester,priority,urgency,start,due,tags,checklist,pos,created_by,created_at,updated_at,repeat_rule)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t.board_id, column.id, t.title, t.description, t.requester, t.priority, t.urgency, start, due, t.tags, checklist, now, t.created_by, now, now, t.repeat_rule).lastInsertRowid);
+  const owners = db.all("SELECT user_id FROM task_users WHERE task_id=? AND kind='responsavel'", id).map(r => r.user_id);
+  for (const u of owners) db.run("INSERT INTO task_users(task_id,user_id,kind) VALUES(?,?,'responsavel')", nid, u);
+  db.run('UPDATE tasks SET repeated_at=? WHERE id=?', now, id);
+  logStatus(db, nid, column.category, due, now);
+  event(db, nid, actor.id, 'criacao', `Tarefa criada automaticamente (${REPEATS[t.repeat_rule].toLowerCase()}) após a conclusão da anterior. Prazo: ${brDate(due)}.`);
+  event(db, id, actor.id, 'status', `Próxima tarefa criada automaticamente com prazo ${brDate(due)}.`);
+  const { task } = access(db, { id: -1, role: 'admin' }, nid);
+  for (const u of owners) notifyAssigned(ctx, u, task, { id: -1, name: 'Collab (repetição automática)' });
 }
 
 /** Gestores que devem revisar: quem criou a tarefa (se for gestor); senão os gestores da equipe do quadro; senão qualquer gestor. */
@@ -253,6 +283,7 @@ export function reviewTask(ctx, actor, id, body) {
     const targets = new Set([...a.task.assignees, ...(a.task.createdBy !== actor.id ? [a.task.createdBy] : [])]);
     for (const u of targets) notifyReview(ctx, u, a.task, actor, kind, message);
     db.run("UPDATE outbox SET status='cancelada',error='Revisão concluída',updated_at=? WHERE task_id=? AND kind='revisao' AND status='pendente'", now, id);
+    if (action === 'aprovar') spawnNext(ctx, id, actor);
     if (action === 'aprovar') db.run("UPDATE outbox SET status='cancelada',error='Tarefa concluída',updated_at=? WHERE task_id=? AND kind IN ('lembrete','atraso') AND status='pendente'", now, id);
   });
 }
@@ -300,12 +331,33 @@ export function addComment(ctx, actor, id, body) {
   });
 }
 
+/** Quem escreveu pode editar; quem escreveu ou um gestor pode apagar. O comentário apagado some, mas as respostas continuam. */
+export function changeComment(ctx, actor, taskId, commentId, body) {
+  const { db } = ctx;
+  return db.tx(() => {
+    const a = access(db, actor, taskId);
+    const c = db.get('SELECT * FROM comments WHERE id=? AND task_id=? AND deleted_at IS NULL', commentId, taskId) || fail(404, 'Comentário não encontrado.');
+    const mine = c.user_id === actor.id;
+    if (body === null) {
+      if (!mine && !a.manager) fail(403, 'Você só pode apagar os seus comentários.');
+      db.run('UPDATE comments SET deleted_at=? WHERE id=?', Date.now(), commentId);
+      event(db, taskId, actor.id, 'comentario', `${actor.name} apagou ${mine ? 'um comentário seu' : `um comentário de ${db.get('SELECT name FROM users WHERE id=?', c.user_id)?.name}`}.`);
+    } else {
+      if (!mine) fail(403, 'Você só pode editar os seus comentários.');
+      const message = text(body, 5000, 'Comentário', { required: true });
+      if (message === c.body) return;
+      db.run('UPDATE comments SET body=?,edited_at=? WHERE id=?', message, Date.now(), commentId);
+      event(db, taskId, actor.id, 'comentario', `${actor.name} editou um comentário. Texto anterior: “${c.body}”`);
+    }
+  });
+}
+
 export function detail(db, user, id) {
   const a = access(db, user, id, { archived: true });
   return {
     task: a.task, canEdit: a.manager && !a.task.archived, canProgress: a.responsible && !a.task.archived,
     board: a.board,
-    comments: db.all('SELECT id,parent_id parentId,user_id userId,body,important,mentions,created_at createdAt FROM comments WHERE task_id=? ORDER BY id', id).map(c => ({ ...c, mentions: json(c.mentions, []) })),
+    comments: db.all('SELECT id,parent_id parentId,user_id userId,body,important,mentions,created_at createdAt,edited_at editedAt,deleted_at deletedAt FROM comments WHERE task_id=? ORDER BY id', id).map(c => ({ ...c, body: c.deletedAt ? '' : c.body, deleted: Boolean(c.deletedAt), mentions: json(c.mentions, []) })),
     files: db.all('SELECT id,comment_id commentId,user_id userId,name,mime,size,created_at createdAt FROM files WHERE task_id=? AND removed_at IS NULL ORDER BY id', id),
     events: db.all('SELECT id,user_id userId,at,type,text FROM events WHERE task_id=? ORDER BY id DESC', id)
   };

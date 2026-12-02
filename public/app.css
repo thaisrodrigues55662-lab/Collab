@@ -272,3 +272,5 @@ header .pri[data-a=newtask]::before{content:"+ "}
 .chip.rev{background:#fff4d6;border:1px solid #e3b341;color:#6b4a00}
 .note.review{display:grid;gap:8px}
 .note.review textarea{width:100%}
+
+.picker{display:grid;gap:12px}.picker h2{margin:0}.pickcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;color:var(--fg);font:inherit;text-align:left;display:grid;gap:4px;border-top:4px solid var(--tc);padding:14px;min-height:96px;cursor:pointer}.pickcard h3{margin:0}

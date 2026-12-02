@@ -50,6 +50,8 @@ export function openDb(dataDir) {
   const have = new Set(raw.prepare('PRAGMA table_info(users)').all().map(c => c.name));
   const haveT = new Set(raw.prepare('PRAGMA table_info(tasks)').all().map(c => c.name));
   if (!new Set(raw.prepare('PRAGMA table_info(outbox)').all().map(c => c.name)).has('channel')) raw.exec("ALTER TABLE outbox ADD COLUMN channel TEXT NOT NULL DEFAULT 'whatsapp'");
+  if (!new Set(raw.prepare('PRAGMA table_info(comments)').all().map(c => c.name)).has('edited_at')) raw.exec('ALTER TABLE comments ADD COLUMN edited_at INTEGER; ALTER TABLE comments ADD COLUMN deleted_at INTEGER');
+  if (!haveT.has('repeat_rule')) raw.exec("ALTER TABLE tasks ADD COLUMN repeat_rule TEXT NOT NULL DEFAULT ''; ALTER TABLE tasks ADD COLUMN repeated_at INTEGER");
   if (!haveT.has('requester')) raw.exec("ALTER TABLE tasks ADD COLUMN requester TEXT NOT NULL DEFAULT ''");
   for (const [col, type] of [['invite_hash', 'TEXT'], ['invite_expires', 'INTEGER'], ['invite_sent_at', 'INTEGER'], ['invite_error', 'TEXT']])
     if (!have.has(col)) raw.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);

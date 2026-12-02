@@ -104,7 +104,7 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
   }
 
   const routes = [];
-  const route = (method, pattern, handler) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:id/g, '(\\d{1,15})') + '$'), handler });
+  const route = (method, pattern, handler) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:id/g, '(\\d{1,15})').replace(/:cid/g, '(\\d{1,15})') + '$'), handler });
 
   route('GET', '/api/state', ({ user }) => state(user));
   route('POST', '/api/password', async ({ user, req, res }) => {
@@ -133,6 +133,8 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
   route('POST', '/api/tasks/:id/review', async ({ user, req, id }) => { T.reviewTask(ctx, user, id, await bodyJson(req)); return { ok: true }; });
   route('GET', '/api/archived', ({ user }) => { U.requireManager(user); return T.listTasks(db, user, { archived: true }); });
   route('POST', '/api/tasks/:id/comments', async ({ user, req, id }) => ({ id: T.addComment(ctx, user, id, await bodyJson(req)) }));
+  route('PATCH', '/api/tasks/:id/comments/:cid', async ({ user, req, id, cid }) => { T.changeComment(ctx, user, id, cid, (await bodyJson(req)).body ?? fail(400, 'Comentário inválido.')); return { ok: true }; });
+  route('DELETE', '/api/tasks/:id/comments/:cid', ({ user, id, cid }) => { T.changeComment(ctx, user, id, cid, null); return { ok: true }; });
   route('POST', '/api/tasks/:id/files', async ({ user, req, id, query }) => ({ id: await F.upload(ctx, user, id, req, { name: query.name, commentId: Number(query.comment) || null }) }));
   route('GET', '/api/files/:id', ({ user, id, query, res }) => {
     const f = F.getFile(ctx, user, id);
@@ -264,11 +266,13 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
     if (p === '/api/login' && req.method === 'POST') {
       const b = await bodyJson(req);
       const mail = String(b.email || '').trim().toLowerCase().slice(0, 200);
-      blocked(`login:${ip}:${mail}`, 8); blocked(`login:${ip}`, 60);
+      blocked(`login:${ip}:${mail}`, 8); blocked(`login:${ip}`, 200);
+      // Conta a tentativa antes de conferir a senha, para pedidos simultâneos não furarem o limite.
+      hit(`login:${ip}:${mail}`); hit(`login:${ip}`);
       const u = db.get('SELECT * FROM users WHERE email=? AND active=1', mail);
       const ok = u ? await U.checkPassword(b.password || '', u.pass_hash) : (await U.hashPassword('senha-inexistente'), false);
-      if (!ok) { hit(`login:${ip}:${mail}`); hit(`login:${ip}`); fail(401, 'E-mail ou senha incorretos.'); }
-      attempts.delete(`login:${ip}:${mail}`);
+      if (!ok) fail(401, 'E-mail ou senha incorretos.');
+      attempts.delete(`login:${ip}:${mail}`); { const g = slot(`login:${ip}`); if (g && g.n > 0) g.n--; }
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookie(U.createSession(db, u.id), U.SESSION_DAYS * 86400) });
     }
     const user = U.sessionUser(db, token) || fail(401, 'Entre novamente para continuar.');
@@ -286,7 +290,7 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
     for (const r of routes) {
       const m = r.method === req.method && r.re.exec(p);
       if (!m) continue;
-      const out = await r.handler({ req, res, user, query, id: m[1] ? Number(m[1]) : undefined });
+      const out = await r.handler({ req, res, user, query, id: m[1] ? Number(m[1]) : undefined, cid: m[2] ? Number(m[2]) : undefined });
       if (req.method !== 'GET') { changed(); setImmediate(flush); }
       if (!res.headersSent) send(res, 200, out);
       return;

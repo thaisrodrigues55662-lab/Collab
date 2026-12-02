@@ -1,6 +1,7 @@
 export const S = { data: null };
 export const TEAMS = { comercial: ['Comercial', '#8b5cf6'], administrativo: ['Administrativo', '#d97706'], marketing: ['Marketing', '#0e9f6e'] };
 export const PRIO = { '': ['Sem prioridade', '#3a4070'], baixa: ['Baixa', '#2b62c9'], media: ['Média', '#7c2cc0'], alta: ['Urgente', '#c8102e'] };
+export const REP = { '': 'Não repete', semanal: 'Toda semana', quinzenal: 'A cada 15 dias', mensal: 'Todo mês' };
 export const URG = { normal: 'Normal', urgente: 'Urgente', imediata: 'Imediata' };
 export const CAT = { pendente: ['Pendente', '#3b82f6'], andamento: ['Em andamento', '#8b5cf6'], concluida: ['Concluída', '#0e9f6e'] };
 export const ROLES = { admin: 'Administrador', gestor: 'Gestor', colaborador: 'Colaborador' };
@@ -80,7 +81,7 @@ export function cardHTML(t) {
   <div class="chips">${p.kind !== 'equipe' ? `<span class="chip" style="border-left:4px solid ${TEAMS[t.team][1]}">${TEAMS[t.team][0]}</span>` : ''}${t.tags.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>
   <div class="t">${esc(t.title)}</div>${t.description ? `<div class="desc">${esc(t.description)}</div>` : ''}${t.requester ? `<div class="req">Pedido por <b>${esc(t.requester)}</b></div>` : ''}
   <div class="chips">${t.priority ? `<span class="chip" style="background:${PRIO[t.priority][1]}">${PRIO[t.priority][0]}</span>` : ''}
-  ${isReview(board(t.boardId)?.columns.find(c => c.id === t.colId)) ? '<span class="chip rev">⏳ Aguardando revisão</span>' : ''}${t.due ? `<span class="chip ${isLate(t) ? 'late' : isNear(t) ? 'soon' : t.category === 'concluida' ? 'ok' : ''}">${isLate(t) ? 'Atrasada ' : ''}${fmt(t.due)}</span>` : ''}${t.checklist.length ? `<span class="chip">☑ ${n}/${t.checklist.length}</span>` : ''}${t.commentCount ? `<span class="chip">💬 ${t.commentCount}</span>` : ''}${t.fileCount ? `<span class="chip">📎 ${t.fileCount}</span>` : ''}<span class="avs">${t.assignees.map(av).join('')}</span></div></article>`;
+  ${isReview(board(t.boardId)?.columns.find(c => c.id === t.colId)) ? '<span class="chip rev">⏳ Aguardando revisão</span>' : ''}${t.due ? `<span class="chip ${isLate(t) ? 'late' : isNear(t) ? 'soon' : t.category === 'concluida' ? 'ok' : ''}">${isLate(t) ? 'Atrasada ' : ''}${fmt(t.due)}</span>` : ''}${t.checklist.length ? `<span class="chip">☑ ${n}/${t.checklist.length}</span>` : ''}${t.commentCount ? `<span class="chip">💬 ${t.commentCount}</span>` : ''}${t.repeat ? '<span class="chip" title="Tarefa que se repete">🔁</span>' : ''}${t.fileCount ? `<span class="chip">📎 ${t.fileCount}</span>` : ''}<span class="avs">${t.assignees.map(av).join('')}</span></div></article>`;
 }
 const quickAdd = key => manager() ? `<form class="add" data-f="quick" data-id="${esc(key)}"><input id="add-${esc(key)}" placeholder="+ Adicionar tarefa (Enter)" aria-label="Nova tarefa" maxlength="200"></form>` : '';
 export const singleBoard = () => { const p = page(); if (p.kind !== 'equipe') return null; return board(UI.board[p.team]) || null; };
@@ -132,7 +133,16 @@ function vSummary(list) {
 }
 export const VIEWS = { quadro: ['Quadro', vBoard], lista: ['Lista', vList], calendario: ['Calendário', vCalendar], cronograma: ['Cronograma', vTimeline], resumo: ['Resumo', vSummary] };
 
+function boardPicker(p, boards) {
+  const [name, c] = TEAMS[p.team];
+  return `<div class="picker"><h2>Qual quadro você quer ver?</h2><p class="muted">A equipe ${esc(name)} tem ${boards.length} quadros. Escolha um para abrir.</p><div class="teams">${boards.map(b => {
+    const l = S.data.tasks.filter(t => t.boardId === b.id), open = l.filter(t => t.category !== 'concluida');
+    return `<button class="pickcard" style="--tc:${c}" data-a="pickboard" data-id="${b.id}"><h3>${esc(b.name)}</h3><div>${open.length} em aberto · ${l.length - open.length} concluídas</div><div class="${open.filter(isLate).length ? 'late' : 'muted'}">${open.filter(isLate).length} atrasadas</div></button>`; }).join('')}</div>
+  <button class="ghost" data-a="pickboard" data-id="-1">Ver todos os quadros juntos</button></div>`;
+}
 export function taskArea() {
+  const p0 = page(), bs = p0.kind === 'equipe' ? S.data.boards.filter(b => b.team === p0.team) : [];
+  if (bs.length > 1 && UI.board[p0.team] == null) return boardPicker(p0, bs);
   const base = filtered(true), list = filtered(), p = page();
   const tiles = [['pendente', 'Pendentes', base.filter(t => t.category === 'pendente').length], ['andamento', 'Em andamento', base.filter(t => t.category === 'andamento').length],
     ['concluida', 'Concluídas', base.filter(t => t.category === 'concluida').length], ['atrasada', 'Atrasadas', base.filter(isLate).length, 'warn'], ['proxima', 'Vencem em até 2 dias', base.filter(isNear).length, 'soon']];
@@ -144,7 +154,7 @@ export function header() {
   const sel = (key, label, options) => `<select id="f-${key}" data-c="f-${key}" aria-label="${label}">${opt('', label, f[key])}${options}</select>`;
   const boards = p.kind === 'equipe' ? S.data.boards.filter(b => b.team === p.team) : [];
   return `<div class="row"><div class="hl"><button class="menubtn ghost" data-a="menu" aria-label="Abrir menu">☰</button><h1>${esc(pageTitle(p))}</h1></div><div class="hs">
-  ${p.kind === 'equipe' ? `<select id="board" data-c="board" aria-label="Quadro">${opt('', 'Todos os quadros', UI.board[p.team])}${boards.map(b => opt(b.id, b.name, UI.board[p.team])).join('')}</select><button class="ghost" data-a="newboard">Novo quadro</button>${singleBoard() ? '<button class="ghost" data-a="boardcfg">Configurar quadro</button>' : ''}` : ''}
+  ${p.kind === 'equipe' ? `<select id="board" data-c="board" aria-label="Quadro">${opt('', 'Escolher quadro…', UI.board[p.team])}${opt(-1, 'Todos os quadros', UI.board[p.team])}${boards.map(b => opt(b.id, b.name, UI.board[p.team])).join('')}</select><button class="ghost" data-a="newboard">Novo quadro</button>${singleBoard() ? '<button class="ghost" data-a="boardcfg">Configurar quadro</button>' : ''}` : ''}
   ${m && (p.kind === 'geral' || p.kind === 'pessoa') ? `<select id="person" data-c="person" aria-label="Ver painel de colaborador">${opt('', 'Ver painel de…', p.who)}${S.data.users.map(u => opt(u.id, u.name + (u.active ? '' : ' (desativado)'), p.who)).join('')}</select>` : ''}</div>
   <div class="hr"><span class="sp"></span><button data-a="notices" aria-label="Avisos">🔔<span class="lt"> Avisos</span>${S.data.unread ? `<span class="badge">${S.data.unread}</span>` : ''}</button>
   ${m && isTaskPage(p) ? `<button class="pri" data-a="newtask">Nova tarefa${p.kind === 'pessoa' ? ' para ' + esc(user(p.who).name.split(' ')[0]) : ''}</button>` : ''}</div></div>

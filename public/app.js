@@ -1,4 +1,4 @@
-import { S, UI, TEAMS, PRIO, URG, CAT, ROLES, $, esc, color, opt, opts, iso, addDays, fmt, fmtFull, when, size, manager, admin, user, userName, board, isReview, av, page, isTaskPage, header, taskArea, singleBoard, bars, attentionRows } from './views.js';
+import { S, UI, TEAMS, PRIO, URG, CAT, ROLES, $, esc, color, opt, opts, iso, addDays, fmt, fmtFull, when, size, manager, admin, user, userName, board, REP, isReview, av, page, isTaskPage, header, taskArea, singleBoard, bars, attentionRows } from './views.js';
 
 const root = $('#root'), O = $('#overlay'), O2 = $('#overlay2');
 let modalHandler = null, openTask = null, events = null, mailOn = false, inviteToken = '';
@@ -137,6 +137,7 @@ function drawTask() {
     ${field('Classificação da demanda', `<select id="t-priority" data-k="priority"${dis(edit)}>${opts(Object.fromEntries(Object.entries(PRIO).filter(([k]) => k || t.priority === '')), t.priority)}</select>`)}
     ${field('Prazo de entrega', `<input type="date" id="t-due" data-k="due" value="${esc(t.due)}"${dis(edit)}>`)}
     ${field('Quem passou a demanda', `<input id="t-requester" data-k="requester" maxlength="80" list="t-req-list" value="${esc(t.requester)}"${dis(edit)}><datalist id="t-req-list">${S.data.users.filter(u => u.active).map(u => `<option value="${esc(u.name)}">`).join('')}</datalist>`)}
+    ${field('Repetir (cria a próxima ao concluir)', `<select id="t-repeat" data-k="repeat"${dis(edit)}>${opts(REP, t.repeat)}</select>`)}
     ${field('Início', `<input type="date" id="t-start" data-k="start" value="${esc(t.start)}"${dis(edit)}>`)}
     ${field('Equipe e quadro', `<select id="t-boardId" data-k="boardId"${dis(edit)}>${boards.map(x => opt(x.id, `${TEAMS[x.team][0]} · ${x.name}`, t.boardId)).join('')}</select>`)}</div>
     <div><div class="lbl">Responsáveis</div><div class="pick">${S.data.users.filter(u => t.assignees.includes(u.id) || (edit && u.active)).map(u => `<button data-m="assign" data-id="${u.id}" class="${t.assignees.includes(u.id) ? 'on' : ''}" aria-pressed="${t.assignees.includes(u.id)}"${dis(edit)}>${av(u.id)}${esc(u.name)}</button>`).join('') || '<span class="muted">Ninguém atribuído.</span>'}</div></div>
@@ -166,8 +167,8 @@ const richText = c => c.mentions.reduce((html, id) => { const n = '@' + esc(user
 function commentsTab(data, draft) {
   const byId = new Map(data.comments.map(c => [c.id, c]));
   const rootOf = c => { while (c.parentId && byId.has(c.parentId)) c = byId.get(c.parentId); return c.id; };
-  const item = c => `<div class="thread${c.parentId ? ' reply' : ''}${c.important ? ' imp' : ''}"><b>${esc(userName(c.userId))}</b> <span class="muted">${when(c.createdAt)}${c.important ? ' · atualização importante' : ''}${c.parentId ? ` · em resposta a ${esc(userName(byId.get(c.parentId)?.userId))}` : ''}</span><p>${richText(c)}</p>
-    <div class="stack">${data.files.filter(f => f.commentId === c.id).map(f => fileRow(f, data, true)).join('')}</div>${data.task.archived ? '' : `<button class="ghost" data-m="reply" data-id="${c.id}">Responder</button>`}</div>`;
+  const item = c => `<div class="thread${c.parentId ? ' reply' : ''}${c.important ? ' imp' : ''}"><b>${esc(userName(c.userId))}</b> <span class="muted">${when(c.createdAt)}${c.important ? ' · atualização importante' : ''}${c.parentId ? ` · em resposta a ${esc(userName(byId.get(c.parentId)?.userId))}` : ''}</span>${c.deleted ? '<p class="muted"><i>Comentário apagado.</i></p>' : openTask.editing === c.id ? `<textarea id="ce-body" rows="3" maxlength="5000">${esc(c.body)}</textarea><div class="row"><button class="pri" data-m="ce-save" data-id="${c.id}">Salvar</button><button class="ghost" data-m="ce-cancel">Cancelar</button></div>` : `<p>${richText(c)}</p>${c.editedAt ? '<span class="muted">(editado)</span>' : ''}`}
+    <div class="stack">${data.files.filter(f => f.commentId === c.id).map(f => fileRow(f, data, true)).join('')}</div>${data.task.archived || c.deleted ? '' : `<button class="ghost" data-m="reply" data-id="${c.id}">Responder</button>${c.userId === S.data.me.id ? ` <button class="ghost" data-m="ce-edit" data-id="${c.id}">Editar</button>` : ''}${c.userId === S.data.me.id || manager() ? ` <button class="ghost danger" data-m="ce-del" data-id="${c.id}">Apagar</button>` : ''}`}</div>`;
   const list = data.comments.filter(c => !c.parentId).map(r => data.comments.filter(c => rootOf(c) === r.id).map(item).join('')).join('') || '<p class="muted">Nenhum comentário ainda.</p>';
   if (data.task.archived) return `<div class="stack">${list}</div>`;
   return `<div class="stack">${list}</div><form class="composer" data-m="comment">${draft.parent ? `<div class="row muted">Respondendo a ${esc(userName(byId.get(draft.parent)?.userId))} <button type="button" class="ghost" data-m="noreply">Cancelar resposta</button></div>` : ''}
@@ -220,6 +221,10 @@ async function taskAction(act, el) {
   if (act === 'unpart') return patch({ removeParticipant: +el.dataset.id });
   if (act === 'addcheck') { const v = val('t-newcheck'); if (!v) return; await patch({ checkOps: [{ op: 'add', t: v }] }); return $('#t-newcheck')?.focus(); }
   if (act === 'delcheck') return patch({ checkOps: [{ op: 'del', t: t.checklist[+el.dataset.id].t }] });
+  if (act === 'ce-edit') { openTask.editing = +el.dataset.id; drawTask(); return $('#ce-body')?.focus(); }
+  if (act === 'ce-cancel') { openTask.editing = null; return drawTask(); }
+  if (act === 'ce-save') { if (await run(() => api('PATCH', `/api/tasks/${id}/comments/${el.dataset.id}`, { body: val('ce-body') }))) { openTask.editing = null; await showTask(id, true); refresh(); } return; }
+  if (act === 'ce-del') { if (!confirmTwice(el, 'Clique de novo para apagar')) return; if (await run(() => api('DELETE', `/api/tasks/${id}/comments/${el.dataset.id}`))) { await showTask(id, true); refresh(); } return; }
   if (act === 'reply') { d.parent = +el.dataset.id; drawTask(); return $('#c-body').focus(); }
   if (act === 'noreply') { d.parent = null; return drawTask(); }
   if (act === 'nofiles') { d.files = []; return drawTask(); }
@@ -287,7 +292,7 @@ function newTask(preset = {}) {
   ${input('n-title', 'Nome da tarefa *', preset.title || '', 'text', 'required maxlength="200" placeholder="Ex.: Enviar proposta ao cliente"')}
   ${field('Descrição da tarefa *', '<textarea id="n-desc" rows="4" maxlength="10000" required placeholder="Explique o que precisa ser feito, com os detalhes necessários."></textarea>')}
   <div class="fields">${field('Classificação da demanda *', `<select id="n-prio" required>${opt('', 'Escolha…', '')}${opt('baixa', 'Baixa', '')}${opt('media', 'Média', '')}${opt('alta', 'Urgente', '')}</select>`)}
-  ${input('n-due', 'Data de entrega *', preset.due || '', 'date', 'required')}
+  ${input('n-due', 'Data de entrega *', preset.due || '', 'date', 'required')}${field('Repetir', `<select id="n-rep">${opts(REP, '')}</select>`)}
   ${field('Quem passou a demanda *', `<input id="n-req" required maxlength="80" list="n-req-list" autocomplete="off" placeholder="Nome de quem pediu"><datalist id="n-req-list">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`)}</div>
   <div><div class="lbl">Responsável pela tarefa * (de qualquer equipe)</div><div class="pick">${S.data.users.filter(u => u.active).map(u => `<button type="button" data-m="pick" data-id="${u.id}" class="${chosen.has(u.id) ? 'on' : ''}" aria-pressed="${chosen.has(u.id)}">${av(u.id)}${esc(u.name)} <span class="muted">· ${TEAMS[u.team][0]}</span></button>`).join('')}</div></div>
   <div class="fields">${field('Equipe e quadro', `<select id="n-board" data-k="board">${S.data.boards.map(b => opt(b.id, `${TEAMS[b.team][0]} · ${b.name}`, def)).join('')}</select>`)}
@@ -300,7 +305,7 @@ function newTask(preset = {}) {
       $('#n-send').disabled = true;
       const files = [...$('#n-files').files];
       const ok = await run(async () => {
-        const r = await api('POST', '/api/tasks', { boardId: +val('n-board'), colId: val('n-col'), title: val('n-title'), description: val('n-desc'), requester: val('n-req'), due: val('n-due'), start: val('n-start'), priority: val('n-prio'), assignees: [...chosen] });
+        const r = await api('POST', '/api/tasks', { boardId: +val('n-board'), colId: val('n-col'), title: val('n-title'), description: val('n-desc'), requester: val('n-req'), due: val('n-due'), start: val('n-start'), priority: val('n-prio'), repeat: val('n-rep'), assignees: [...chosen] });
         closeModal(); toast('Tarefa criada.');
         if (files.length) await uploadFiles(r.id, files);
         await refresh();
@@ -482,6 +487,7 @@ document.addEventListener('click', e => {
   else if (a === 'view') { UI.view = id; render(); }
   else if (a === 'tile') { UI.f.status = UI.f.status === id ? '' : id; render(); }
   else if (a === 'month') { const d = UI.month; UI.month = +id ? new Date(d.getFullYear(), d.getMonth() + +id, 1) : new Date(); renderTasks(); }
+  else if (a === 'pickboard') { UI.board[page().team] = +id; render(); }
   else if (a === 'newtask') newTask();
   else if (a === 'newboard') newBoard();
   else if (a === 'boardcfg') boardConfig(singleBoard().id);

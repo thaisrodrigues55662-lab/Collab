@@ -38,3 +38,12 @@ export const json = (s, fallback) => { try { return JSON.parse(s) ?? fallback; }
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export const isReviewCol = c => Boolean(c && (c.review || /revis/i.test(c.name || '')));
+
+export const REPEATS = { '': 'Não repete', semanal: 'Toda semana', quinzenal: 'A cada 15 dias', mensal: 'Todo mês' };
+/** Próxima data de uma tarefa que se repete. No mensal, dia 31 vira o último dia do mês seguinte quando preciso. */
+export function nextDue(date, rule) {
+  const [y, m, d] = date.split('-').map(Number);
+  if (rule === 'mensal') { const last = new Date(y, m + 1, 0).getDate(); return localIso(new Date(y, m, Math.min(d, last))); }
+  return localIso(new Date(y, m - 1, d + (rule === 'semanal' ? 7 : 15)));
+}
+const localIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

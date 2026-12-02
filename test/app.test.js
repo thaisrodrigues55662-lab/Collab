@@ -474,3 +474,32 @@ test('dashboard filtra por quadro', async () => {
     assert.equal(ok(await s.admin('GET', '/api/dashboard')).totals.total, 3);
   } finally { await s.stop(); }
 });
+
+test('comentários podem ser editados e apagados; tarefas repetem ao concluir', async () => {
+  const s = await start();
+  try {
+    const ana = await s.person('Ana Col', 'comercial'), bia = await s.person('Bia Col', 'comercial');
+    const b = boardOf(ok(await s.admin('GET', '/api/state')), 'comercial');
+    const done = b.columns.find(c => c.category === 'concluida'), todo = b.columns.find(c => c.category === 'pendente');
+    const due = addDays(today(), 2);
+    assert.equal((await s.admin('POST', '/api/tasks', { boardId: b.id, title: 'x', repeat: 'mensal' })).status, 400, 'repetir exige prazo');
+    const { id } = ok(await s.admin('POST', '/api/tasks', { boardId: b.id, title: 'Relatório', due, repeat: 'semanal', assignees: [ana.id], checklist: [{ t: 'a', ok: true }] }));
+    // comentários
+    const c1 = ok(await ana('POST', `/api/tasks/${id}/comments`, { body: 'oi' })).id;
+    assert.equal((await ana('PATCH', `/api/tasks/${id}/comments/${c1}`, { body: 'oi editado' })).status, 200);
+    assert.equal((await s.admin('PATCH', `/api/tasks/${id}/comments/${c1}`, { body: 'x' })).status, 403, 'só o autor edita');
+    let d = ok(await s.admin('GET', `/api/tasks/${id}`));
+    assert.equal(d.comments[0].body, 'oi editado'); assert.ok(d.comments[0].editedAt);
+    assert.equal((await s.admin('DELETE', `/api/tasks/${id}/comments/${c1}`)).status, 200, 'gestor apaga');
+    d = ok(await s.admin('GET', `/api/tasks/${id}`)); assert.ok(d.comments[0].deleted && d.comments[0].body === '');
+    // repetição: concluir cria a próxima só uma vez
+    ok(await ana('PATCH', `/api/tasks/${id}`, { colId: done.id }));
+    ok(await s.admin('PATCH', `/api/tasks/${id}`, { colId: todo.id }));
+    ok(await ana('PATCH', `/api/tasks/${id}`, { colId: done.id }));
+    const tasks = ok(await s.admin('GET', '/api/state')).tasks.filter(t => t.title === 'Relatório');
+    assert.equal(tasks.length, 2);
+    const next = tasks.find(t => t.id !== id);
+    assert.equal(next.due, addDays(due, 7)); assert.equal(next.category, 'pendente'); assert.deepEqual(next.assignees, [ana.id]); assert.equal(next.checklist[0].ok, false); assert.equal(next.repeat, 'semanal');
+    assert.equal((await bia('GET', `/api/tasks/${next.id}`)).status, 404);
+  } finally { await s.stop(); }
+});
