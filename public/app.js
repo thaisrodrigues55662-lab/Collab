@@ -103,7 +103,7 @@ function render() {
   const old = $('#view'), x = old?.scrollLeft, y = old?.scrollTop, same = root.dataset.page === location.hash;
   const nav = (hash, icon, label, on, dot) => `<a class="nav${on ? ' on' : ''}" href="#${hash}">${dot ? `<span class="dot" style="background:${dot}"></span>` : `<span>${icon}</span>`}<span>${esc(label)}</span></a>`;
   root.innerHTML = `<div id="app"><aside><div class="brand"><img src="/logo.png" alt="Logo Collab"><b>Collab</b></div><p class="tag">Trabalhe conectado. Evolua juntos.</p>
-  ${m ? nav('inicio', '▦', 'Visão geral', p.kind === 'geral' || p.kind === 'pessoa') : ''}${nav('meu', '✓', 'Meu painel', p.kind === 'meu')}
+  ${m ? nav('inicio', '▦', 'Visão geral', p.kind === 'geral' || p.kind === 'pessoa') : ''}${nav('meu', '✓', 'Meu painel', p.kind === 'meu')}${!m && TEAMS[S.data.me.team] ? nav('equipe-' + S.data.me.team, '', 'Equipe ' + TEAMS[S.data.me.team][0], p.kind === 'equipe', TEAMS[S.data.me.team][1]) : ''}
   ${m ? `<div class="lbl">Equipes</div>${Object.entries(TEAMS).map(([k, [n, c]]) => nav('equipe-' + k, '', n, p.team === k, c)).join('')}
   <div class="lbl">Gestão</div>${nav('dashboard', '▥', 'Dashboard', p.kind === 'dashboard')}${nav('whatsapp', '✆', 'Avisos enviados', p.kind === 'whatsapp')}${nav('arquivadas', '▤', 'Arquivadas', p.kind === 'arquivadas')}` : ''}
   ${admin() ? nav('pessoas', '☺', 'Pessoas', p.kind === 'pessoas') + nav('config', '⚙', 'Configurações', p.kind === 'config') : ''}

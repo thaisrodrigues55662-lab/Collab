@@ -68,7 +68,7 @@ test('login, permissões e isolamento entre colaboradores', async () => {
 test('limites: checklist simultânea, quadros, menções e login', async () => {
   const s = await start();
   try {
-    const bia = await s.person('Bia Comercial', 'comercial'), caio = await s.person('Caio Marketing', 'marketing'), davi = await s.person('Davi Fora', 'comercial');
+    const bia = await s.person('Bia Comercial', 'comercial'), caio = await s.person('Caio Marketing', 'marketing'), davi = await s.person('Davi Fora', 'administrativo');
     const st = ok(await s.admin('GET', '/api/state')), mk = boardOf(st, 'marketing'), co = boardOf(st, 'comercial');
     const id = ok(await s.admin('POST', '/api/tasks', { boardId: co.id, title: 'X', assignees: [bia.id], checklist: [{ t: 'a', ok: false }, { t: 'b', ok: false }] })).id;
     ok(await bia('PATCH', `/api/tasks/${id}`, { checkOps: [{ op: 'toggle', t: 'a', ok: true }] }));
@@ -138,7 +138,7 @@ test('comentários, menções, anexos e prévias', async () => {
     assert.match((await bia('GET', `/api/files/${pdf}?inline=1`)).headers.get('content-disposition'), /^inline/);
     const dl = await bia('GET', `/api/files/${svg}?inline=1`);
     assert.match(dl.headers.get('content-disposition'), /^attachment/); assert.match(dl.headers.get('content-security-policy'), /sandbox/);
-    const outsider = await s.person('Davi Fora', 'comercial');
+    const outsider = await s.person('Davi Fora', 'administrativo');
     assert.equal((await outsider('GET', `/api/files/${pdf}`)).status, 404);
     assert.equal((await outsider('GET', `/api/files/${pdf}/preview`)).status, 404);
     assert.equal((await caio('DELETE', `/api/files/${xls}`)).status, 403);
@@ -478,7 +478,7 @@ test('dashboard filtra por quadro', async () => {
 test('comentários podem ser editados e apagados; tarefas repetem ao concluir', async () => {
   const s = await start();
   try {
-    const ana = await s.person('Ana Col', 'comercial'), bia = await s.person('Bia Col', 'comercial');
+    const ana = await s.person('Ana Col', 'comercial'), bia = await s.person('Bia Col', 'administrativo');
     const b = boardOf(ok(await s.admin('GET', '/api/state')), 'comercial');
     const done = b.columns.find(c => c.category === 'concluida'), todo = b.columns.find(c => c.category === 'pendente');
     const due = addDays(today(), 2);
@@ -585,5 +585,19 @@ test('formulário público de pedidos: cria tarefa, avisa gestores, tem proteç�
     // desligar o link
     ok(await s.admin('POST', `/api/boards/${b.id}/request-link`, { action: 'off' }));
     assert.equal((await s.client()('GET', `/api/public/request?token=${token}`)).status, 404);
+  } finally { await s.stop(); }
+});
+
+test('colaborador vê as tarefas da própria equipe, mas só mexe nas dele', async () => {
+  const s = await start();
+  try {
+    const ana = await s.person('Ana Col', 'marketing'), caio = await s.person('Caio Col', 'marketing'), bia = await s.person('Bia Col', 'comercial');
+    const b = boardOf(ok(await s.admin('GET', '/api/state')), 'marketing');
+    const id = ok(await s.admin('POST', '/api/tasks', { boardId: b.id, title: 'Da Ana', assignees: [ana.id] })).id;
+    assert.ok(ok(await caio('GET', '/api/state')).tasks.some(t => t.id === id), 'colega da equipe vê no quadro');
+    const d = ok(await caio('GET', `/api/tasks/${id}`)); assert.equal(d.canProgress, false); assert.equal(d.canEdit, false);
+    assert.equal((await caio('PATCH', `/api/tasks/${id}`, { colId: b.columns[1].id })).status, 403);
+    assert.equal((await bia('GET', `/api/tasks/${id}`)).status, 404, 'outra equipe não vê');
+    assert.ok(!ok(await bia('GET', '/api/state')).tasks.some(t => t.id === id));
   } finally { await s.stop(); }
 });

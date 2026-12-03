@@ -41,15 +41,16 @@ export function access(db, user, id, { archived = false } = {}) {
   const links = t ? people(db, id) : [];
   const mine = links.find(l => l.user_id === user.id);
   const manager = isManager(user);
-  if (!t || (!manager && (!mine || t.archived_at)) || (t.archived_at && !archived)) fail(404, 'Tarefa não encontrada ou sem acesso.');
-  const board = boardOut(db.get('SELECT * FROM boards WHERE id=?', t.board_id));
+  const board = t && boardOut(db.get('SELECT * FROM boards WHERE id=?', t.board_id));
+  // Colaborador enxerga as tarefas da própria equipe (só consulta) e as dele (pode mexer).
+  if (!t || (!manager && (!(mine || board.team === user.team) || t.archived_at)) || (t.archived_at && !archived)) fail(404, 'Tarefa não encontrada ou sem acesso.');
   return { row: t, board, task: taskOut(t, board, links), manager, responsible: manager || mine?.kind === 'responsavel' };
 }
 export function listTasks(db, user, { archived = false } = {}) {
   const manager = isManager(user);
   const where = archived && manager ? 'archived_at IS NOT NULL' : 'archived_at IS NULL';
   const rows = manager ? db.all(`SELECT * FROM tasks WHERE ${where} ORDER BY pos`)
-    : db.all(`SELECT t.* FROM tasks t JOIN task_users u ON u.task_id=t.id AND u.user_id=? WHERE t.${where} ORDER BY t.pos`, user.id);
+    : db.all(`SELECT t.* FROM tasks t WHERE t.${where} AND (t.id IN (SELECT task_id FROM task_users WHERE user_id=?) OR t.board_id IN (SELECT id FROM boards WHERE team=?)) ORDER BY t.pos`, user.id, user.team);
   const boards = new Map(db.all('SELECT * FROM boards').map(b => [b.id, boardOut(b)]));
   const links = new Map();
   for (const l of db.all('SELECT * FROM task_users')) { if (!links.has(l.task_id)) links.set(l.task_id, []); links.get(l.task_id).push(l); }

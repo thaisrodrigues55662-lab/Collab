@@ -46,6 +46,7 @@ export function page() {
     if (admin() && ['pessoas', 'config'].includes(h)) return { kind: h };
     return { kind: 'geral' };
   }
+  if (team && team === S.data.me.team) return { kind: 'equipe', team };
   return { kind: h === 'conta' ? 'conta' : 'meu' };
 }
 export const isTaskPage = p => ['geral', 'equipe', 'pessoa', 'meu'].includes(p.kind);
@@ -79,7 +80,7 @@ export function filtered(ignoreStatus = false) {
 
 export function cardHTML(t) {
   const n = t.checklist.filter(i => i.ok).length, p = page();
-  return `<article class="card${t.category === 'concluida' ? ' done' : ''}" draggable="true" tabindex="0" data-a="open" data-id="${t.id}" data-card="${t.id}">
+  return `<article class="card${t.category === 'concluida' ? ' done' : ''}" draggable="${manager() || t.assignees.includes(S.data.me.id)}" tabindex="0" data-a="open" data-id="${t.id}" data-card="${t.id}">
   <div class="chips">${p.kind !== 'equipe' ? `<span class="chip" style="border-left:4px solid ${TEAMS[t.team][1]}">${TEAMS[t.team][0]}</span>` : ''}${t.tags.map(x => `<span class="chip tag" style="background:${color(x.c)}">${esc(x.n)}</span>`).join('')}</div>
   <div class="t">${esc(t.title)}</div>${t.description ? `<div class="desc">${esc(t.description)}</div>` : ''}${t.requester ? `<div class="req">Pedido por <b>${esc(t.requester)}</b></div>` : ''}
   <div class="chips">${t.priority ? `<span class="chip" style="background:${PRIO[t.priority][1]}">${PRIO[t.priority][0]}</span>` : ''}
