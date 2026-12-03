@@ -17,7 +17,9 @@ import { sendMail, inviteMail, mailConfigured } from './mail.js';
 
 const PUBLIC = new URL('../public/', import.meta.url);
 const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/views.js': ['views.js', 'text/javascript; charset=utf-8'],
-  '/app.css': ['app.css', 'text/css; charset=utf-8'], '/logo.png': ['logo.png', 'image/png'] };
+  '/app.css': ['app.css', 'text/css; charset=utf-8'], '/logo.png': ['logo.png', 'image/png'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'], '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
+  '/icon-192.png': ['icon-192.png', 'image/png'], '/icon-512.png': ['icon-512.png', 'image/png'], '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'] };
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
 function readBody(req, limit) {
@@ -95,7 +97,7 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
     return {
       me: meOut(user), today: localDate(Date.now(), cfg.tz), tz: cfg.tz, company: s.company, maxUploadMb: Math.round(cfg.maxUpload / 1048576), consentText: U.consentText(db),
       mailOn: mailConfigured(cfg), users: db.all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map(u => publicUser(u, user)),
-      boards: db.all('SELECT * FROM boards WHERE archived_at IS NULL ORDER BY id').filter(b => manager || visible.has(b.id) || b.team === user.team).map(T.boardOut),
+      boards: db.all('SELECT * FROM boards WHERE archived_at IS NULL ORDER BY id').filter(b => manager || visible.has(b.id) || b.team === user.team).map(b => { const o = T.boardOut(b); if (!manager) delete o.requestToken; return o; }),
       tasks,
       notices: db.all('SELECT id,task_id taskId,type,text,at,read_at readAt FROM notices WHERE user_id=? ORDER BY id DESC LIMIT 60', user.id)
         .map(n => (manager || tasks.some(t => t.id === n.taskId)) ? n : { ...n, text: 'Aviso de uma tarefa à qual você não tem mais acesso.', taskId: null }),
@@ -130,6 +132,7 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
   });
   route('DELETE', '/api/tasks/:id', ({ user, id }) => { T.setArchived(db, user, id, true); return { ok: true }; });
   route('POST', '/api/tasks/:id/restore', ({ user, id }) => { T.setArchived(db, user, id, false); return { ok: true }; });
+  route('POST', '/api/boards/:id/request-link', async ({ user, req, id }) => ({ token: T.setRequestLink(db, user, id, (await bodyJson(req)).action) }));
   route('POST', '/api/tasks/:id/review', async ({ user, req, id }) => { T.reviewTask(ctx, user, id, await bodyJson(req)); return { ok: true }; });
   route('GET', '/api/archived', ({ user }) => { U.requireManager(user); return T.listTasks(db, user, { archived: true }); });
   route('POST', '/api/tasks/:id/comments', async ({ user, req, id }) => ({ id: T.addComment(ctx, user, id, await bodyJson(req)) }));
@@ -241,6 +244,17 @@ export function createApp(cfg, { fetchImpl = fetch } = {}) {
       if (db.get('SELECT COUNT(*) n FROM users').n > 1) { db.run('DELETE FROM users WHERE id=?', id); fail(409, 'A configuração inicial já foi feita.'); }
       setSetting(db, 'company', company);
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookie(U.createSession(db, id), U.SESSION_DAYS * 86400) });
+    }
+    if (p === '/api/public/request' && req.method === 'GET') {
+      blocked(`pedido-ver:${ip}`, 120); hit(`pedido-ver:${ip}`);
+      const f = T.requestForm(db, new URL(req.url, 'http://x').searchParams.get('token')) || fail(404, 'Este link de pedidos não está mais disponível.');
+      return send(res, 200, { ...f, company: getSettings(db).company });
+    }
+    if (p === '/api/public/request' && req.method === 'POST') {
+      const b = await bodyJson(req);
+      blocked(`pedido:${ip}`, 6); hit(`pedido:${ip}`);
+      T.receiveRequest(ctx, b.token, b); changed(); setImmediate(flush);
+      return send(res, 200, { ok: true });
     }
     if (p === '/api/invite/check' && req.method === 'POST') {
       const b = await bodyJson(req);

@@ -86,7 +86,7 @@ export function cardHTML(t) {
   ${isReview(board(t.boardId)?.columns.find(c => c.id === t.colId)) ? '<span class="chip rev">⏳ Aguardando revisão</span>' : ''}${t.due ? `<span class="chip ${isLate(t) ? 'late' : isNear(t) ? 'soon' : t.category === 'concluida' ? 'ok' : ''}">${isLate(t) ? 'Atrasada ' : ''}${fmt(t.due)}</span>` : ''}${t.checklist.length ? `<span class="chip">☑ ${n}/${t.checklist.length}</span>` : ''}${t.commentCount ? `<span class="chip">💬 ${t.commentCount}</span>` : ''}${t.repeat ? '<span class="chip" title="Tarefa que se repete">🔁</span>' : ''}${t.fileCount ? `<span class="chip">📎 ${t.fileCount}</span>` : ''}<span class="avs">${t.assignees.map(av).join('')}</span></div></article>`;
 }
 const quickAdd = key => (manager() || page().kind === 'meu') ? `<form class="add" data-f="quick" data-id="${esc(key)}"><input id="add-${esc(key)}" placeholder="+ Adicionar tarefa (Enter)" aria-label="Nova tarefa" maxlength="200"></form>` : '';
-export const singleBoard = () => { const p = page(); if (p.kind !== 'equipe') return null; return board(UI.board[p.team]) || null; };
+export const singleBoard = () => { const p = page(); if (p.kind !== 'equipe') return null; const mine = S.data.boards.filter(b => b.team === p.team); return board(UI.board[p.team]) || (mine.length === 1 && UI.board[p.team] == null ? mine[0] : null); };
 
 function vBoard(list) {
   const b = singleBoard();

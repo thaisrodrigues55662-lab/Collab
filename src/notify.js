@@ -60,4 +60,11 @@ export function notifyReview(ctx, userId, task, actor, kind, body = '') {
   enqueue(ctx, { user, taskId: task.id, kind, template: 'collab_atualizacao', dedupe: `${kind}:${task.id}:${userId}:${Date.now()}`,
     params: [[first(user), 40], [task.title, 150], [actor.name, 60], [body || (kind === 'revisao' ? 'Aguardando a sua revisão.' : 'Sem mensagem.'), 200], [taskLink(ctx.cfg, task.id), 200]] });
 }
+/** Pedido recebido pelo formulário público: avisa os gestores. */
+export function notifyRequest(ctx, userId, task, who, body) {
+  const user = activeUser(ctx.db, userId); if (!user) return;
+  addNotice(ctx.db, userId, task.id, 'pedido', `Novo pedido de ${who}: ${task.title}`);
+  enqueue(ctx, { user, taskId: task.id, kind: 'pedido', template: 'collab_atualizacao', dedupe: `pedido:${task.id}:${userId}`,
+    params: [[first(user), 40], [task.title, 150], [who, 60], [body || 'Sem detalhes.', 200], [taskLink(ctx.cfg, task.id), 200]] });
+}
 const activeUser = (db, id) => db.get('SELECT * FROM users WHERE id=? AND active=1', id);

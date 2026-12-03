@@ -77,7 +77,7 @@ export function noticeMail(o, company, appUrl) {
   } else if (o.template === 'collab_atualizacao') {
     const [, title, who, body, url] = p; link = url;
     const K = { mencao: ['Você foi mencionado', 'Você foi mencionado em uma demanda.'], revisao: ['Aguardando sua revisão', 'Uma tarefa foi enviada e está aguardando a sua revisão.'],
-      ajustes: ['Ajustes solicitados', 'O gestor pediu ajustes nesta tarefa. Veja a mensagem abaixo.'], aprovacao: ['Tarefa aprovada', 'Boa notícia: a tarefa foi aprovada.'] }[o.kind] || ['Novo comentário', 'Há uma nova atualização em uma demanda.'];
+      ajustes: ['Ajustes solicitados', 'O gestor pediu ajustes nesta tarefa. Veja a mensagem abaixo.'], aprovacao: ['Tarefa aprovada', 'Boa notícia: a tarefa foi aprovada.'], pedido: ['Novo pedido recebido', 'Um novo pedido chegou pelo formulário e aguarda um responsável.'] }[o.kind] || ['Novo comentário', 'Há uma nova atualização em uma demanda.'];
     subject = `${K[0]}: ${title}`; intro = K[1];
     table = rows(['Tarefa', title], ['Enviada por', who], ['Mensagem', body]);
   } else {

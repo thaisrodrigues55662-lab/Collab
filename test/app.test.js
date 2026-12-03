@@ -550,3 +550,40 @@ test('gestor pode ser de todas as equipes; colaborador não', async () => {
     assert.ok(ok(await gc('GET', '/api/state')).notices.some(n => n.type === 'revisao'), 'gestor de todas as equipes avisado');
   } finally { await s.stop(); }
 });
+
+test('formulário público de pedidos: cria tarefa, avisa gestores, tem proteções', async () => {
+  const sent = [];
+  const s = await start({ BREVO_API_KEY: 'k', MAIL_FROM: 'a@b.com' }, { fetchImpl: async (u, i) => { sent.push(JSON.parse(i.body)); return new Response('{}', { status: 201 }); } });
+  try {
+    const gil = await s.person('Gil Gestor', 'marketing', 'gestor');
+    const caio = await s.person('Caio Col', 'marketing');
+    const st = ok(await s.admin('GET', '/api/state'));
+    const b = boardOf(st, 'marketing');
+    assert.equal(b.requestToken, '');
+    assert.equal((await caio('POST', `/api/boards/${b.id}/request-link`, { action: 'on' })).status, 403);
+    const { token } = ok(await s.admin('POST', `/api/boards/${b.id}/request-link`, { action: 'on' }));
+    assert.ok(token && token.length >= 20);
+    assert.equal(boardOf(ok(await caio('GET', '/api/state')), 'marketing').requestToken, undefined, 'token não vaza para colaborador');
+    const pub = s.client();
+    assert.equal((await pub('GET', '/api/public/request?token=errado')).status, 404);
+    assert.equal(ok(await pub('GET', `/api/public/request?token=${token}`)).name, b.name);
+    assert.equal((await pub('POST', '/api/public/request', { token, name: 'Cliente', contact: 'c@x.com', title: '' })).status, 400);
+    // robô (campo-isca): resposta ok, nada criado
+    ok(await pub('POST', '/api/public/request', { token, name: 'Bot', contact: 'b', title: 'spam', description: 'spam', website: 'http://spam' }));
+    ok(await pub('POST', '/api/public/request', { token, name: 'Joana Cliente', contact: 'joana@cliente.com', title: 'Banner do site', description: 'Preciso de um banner novo', due: addDays(today(), 5), priority: 'alta' }));
+    await s.app.flush();
+    const tasks = ok(await s.admin('GET', '/api/state')).tasks;
+    assert.equal(tasks.filter(t => t.title === 'spam').length, 0);
+    const t = tasks.find(x => x.title === 'Banner do site');
+    assert.ok(t); assert.equal(t.requester, 'Joana Cliente'); assert.equal(t.priority, 'alta'); assert.deepEqual(t.assignees, []);
+    assert.ok(t.tags.some(x => x.n === 'Pedido externo')); assert.match(t.description, /joana@cliente\.com/);
+    assert.ok(ok(await gil('GET', '/api/state')).notices.some(n => n.type === 'pedido'), 'gestor avisado');
+    assert.ok(sent.some(m => m.to?.[0]?.email === 'gil@t.com' && /Novo pedido recebido/.test(m.subject)));
+    // limite por IP
+    const codes = []; for (let i = 0; i < 8; i++) codes.push((await pub('POST', '/api/public/request', { token, name: 'X', contact: 'x', title: 't', description: 'd' })).status);
+    assert.ok(codes.includes(429));
+    // desligar o link
+    ok(await s.admin('POST', `/api/boards/${b.id}/request-link`, { action: 'off' }));
+    assert.equal((await s.client()('GET', `/api/public/request?token=${token}`)).status, 404);
+  } finally { await s.stop(); }
+});

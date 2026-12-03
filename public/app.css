@@ -277,3 +277,6 @@ header .pri[data-a=newtask]::before{content:"+ "}
 
 .chip.tag{color:#fff}.chip.tag .x{background:none;border:0;color:#fff;padding:0 0 0 4px;font-size:13px;line-height:1;cursor:pointer;min-height:0}
 .chip.tag{display:inline-flex;align-items:center;gap:2px}
+
+.reqform{max-width:520px;margin:0 auto;display:grid;gap:12px}.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.colrow .li{grid-column:1/-1}

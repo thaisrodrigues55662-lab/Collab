@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { fail, text, oneOf, isDate, json, brDate, localDate, addDays, daysBetween, TEAMS, TEAM_NAMES, REPEATS, nextDue, tagOf, isReviewCol, PRIORITIES, URGENCIES, CATEGORIES, COLORS } from './util.js';
 import { isManager, requireManager } from './users.js';
-import { notifyAssigned, notifyDue, notifyComment, notifyReview, addNotice } from './notify.js';
+import { notifyAssigned, notifyDue, notifyComment, notifyReview, notifyRequest, addNotice } from './notify.js';
 
 export const TEMPLATES = {
   Projeto: [['A fazer', 'pendente'], ['Em andamento', 'andamento'], ['Em revisão', 'andamento', true], ['Concluído', 'concluida']],
@@ -23,7 +23,7 @@ export function ensureTeamBoards(db) {
     db.run('INSERT INTO boards(team,name,columns,created_at) VALUES(?,?,?,?)', team, `Demandas ${TEAM_NAMES[team]}`,
       JSON.stringify(templateColumns(team === 'comercial' ? 'Vendas' : team === 'marketing' ? 'Marketing' : 'Projeto')), Date.now());
 }
-export const boardOut = b => ({ id: b.id, team: b.team, name: b.name, columns: json(b.columns, []) });
+export const boardOut = b => ({ id: b.id, team: b.team, name: b.name, columns: json(b.columns, []), requestToken: b.request_token || '' });
 const getBoard = (db, id) => { const b = db.get('SELECT * FROM boards WHERE id=? AND archived_at IS NULL', id); return b ? boardOut(b) : fail(404, 'Quadro não encontrado.'); };
 const columnOf = (board, id) => board.columns.find(c => c.id === id) || board.columns[0];
 
@@ -384,6 +384,43 @@ export function createBoard(db, actor, body) {
   return Number(db.run('INSERT INTO boards(team,name,columns,created_at) VALUES(?,?,?,?)', oneOf(body.team, TEAMS, 'Equipe'),
     text(body.name, 80, 'Nome do quadro', { required: true }), JSON.stringify(templateColumns(body.template)), Date.now()).lastInsertRowid);
 }
+/** Liga, renova ou desliga o link público de pedidos de um quadro. */
+export function setRequestLink(db, actor, id, action) {
+  requireManager(actor);
+  getBoard(db, id);
+  const mode = oneOf(action, ['on', 'renew', 'off'], 'Ação');
+  const cur = db.get('SELECT request_token t FROM boards WHERE id=?', id).t;
+  const token = mode === 'off' ? null : mode === 'on' && cur ? cur : crypto.randomBytes(18).toString('base64url');
+  db.run('UPDATE boards SET request_token=?, request_by=? WHERE id=?', token, token ? actor.id : null, id);
+  return token || '';
+}
+export function requestForm(db, token) {
+  const b = token && db.get('SELECT * FROM boards WHERE request_token=? AND archived_at IS NULL', String(token).slice(0, 80));
+  return b ? { name: b.name } : null;
+}
+/** Pedido vindo de fora (sem login): vira uma tarefa na primeira coluna do quadro, sem responsável, e avisa os gestores. */
+export function receiveRequest(ctx, token, body) {
+  const { db } = ctx;
+  const b = token && db.get('SELECT * FROM boards WHERE request_token=? AND archived_at IS NULL', String(token).slice(0, 80)) || fail(404, 'Este link de pedidos não está mais disponível.');
+  if (String(body.website || '').trim()) return null; // campo-isca: robôs preenchem, pessoas não veem
+  const creator = db.get("SELECT * FROM users WHERE id=? AND active=1 AND role IN ('admin','gestor')", b.request_by) || fail(404, 'Este link de pedidos não está mais disponível.');
+  const who = text(body.name, 80, 'Seu nome', { required: true });
+  const contact = text(body.contact, 120, 'Contato', { required: true });
+  const title = text(body.title, 120, 'O que você precisa', { required: true });
+  const details = text(body.description, 2000, 'Detalhes', { required: true });
+  const due = body.due ? fields({ due: body.due }).due : '';
+  const priority = oneOf(body.priority || 'media', Object.keys(PRIORITIES), 'Urgência');
+  return db.tx(() => {
+    const id = createTask(ctx, creator, { boardId: b.id, title, description: `${details}\n\nContato: ${contact}`, requester: who, priority, due,
+      tags: [{ n: 'Pedido externo', c: '#c0149f' }] });
+    db.run("UPDATE events SET user_id=NULL, text=? WHERE task_id=? AND type='criacao'", `Pedido recebido pelo formulário público, enviado por ${who} (${contact}).`, id);
+    const task = access(db, creator, id).task;
+    const team = db.all("SELECT id FROM users WHERE active=1 AND (role='admin' OR (role='gestor' AND (team=? OR team='todas')))", b.team).map(u => u.id);
+    for (const u of new Set([creator.id, ...team])) notifyRequest(ctx, u, task, who, details);
+    return id;
+  });
+}
+
 export function updateBoard(ctx, actor, id, body) {
   requireManager(actor);
   const { db } = ctx;

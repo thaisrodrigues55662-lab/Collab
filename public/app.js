@@ -25,6 +25,8 @@ async function boot() {
   if (!b) return;
   if (b.needsSetup) return auth('setup');
   mailOn = b.mailOn;
+  const pedido = new URLSearchParams(location.search).get('pedido');
+  if (pedido) return requestPage(pedido);
   const token = new URLSearchParams(location.search).get('convite');
   if (token) {
     const info = await api('POST', '/api/invite/check', { token }).catch(e => { history.replaceState(null, '', '/'); toast(e.message); });
@@ -33,6 +35,30 @@ async function boot() {
   if (!b.me) return auth('login');
   if (b.me.mustChange) return auth('password');
   await load(); listen(); route();
+}
+/** Página pública (sem login) para pedir uma tarefa a uma equipe. */
+async function requestPage(token) {
+  document.body.classList.add('scroll');
+  const info = await api('GET', `/api/public/request?token=${encodeURIComponent(token)}`).catch(() => null);
+  const shell = inner => { root.innerHTML = `<div class="auth"><div class="reqform"><div class="brandrow"><img src="/logo.png" alt="Logo Collab"><b>Collab</b></div>${inner}</div></div>`; };
+  if (!info) return shell('<h2>Link indisponível</h2><p class="muted">Este link de pedidos não está mais ativo. Peça um novo link a quem enviou este.</p>');
+  const draw = () => shell(`<form data-pedido="${esc(token)}" class="stack"><h2>Fazer um pedido</h2><p class="muted">${esc(info.company)} · ${esc(info.name)}. Conte o que você precisa e a equipe recebe seu pedido.</p>
+    ${input('r-name', 'Seu nome *', '', 'text', 'required maxlength="80" autocomplete="name"')}${input('r-contact', 'Seu e-mail ou WhatsApp *', '', 'text', 'required maxlength="120" autocomplete="email"')}
+    ${input('r-title', 'O que você precisa? *', '', 'text', 'required maxlength="120" placeholder="Ex.: Banner para o site"')}
+    <label class="f">Detalhes *<textarea id="r-desc" required rows="5" maxlength="2000" placeholder="Explique o pedido com o máximo de detalhes: formato, medidas, referências…"></textarea></label>
+    <div class="fields">${input('r-due', 'Prazo desejado', '', 'date')}${field('Urgência', `<select id="r-prio">${opt('baixa', 'Baixa', 'media')}${opt('media', 'Média', 'media')}${opt('alta', 'Urgente', 'media')}</select>`)}</div>
+    <div class="hp" aria-hidden="true"><label>Não preencha<input id="r-site" tabindex="-1" autocomplete="off"></label></div>
+    <button class="pri">Enviar pedido</button></form>`);
+  draw();
+  root.onsubmit = async e => {
+    const f = e.target.closest('form[data-pedido]'); if (!f) return; e.preventDefault();
+    const btn = f.querySelector('button'); btn.disabled = true;
+    try {
+      await api('POST', '/api/public/request', { token, name: val('r-name'), contact: val('r-contact'), title: val('r-title'), description: val('r-desc'), due: $('#r-due').value, priority: val('r-prio'), website: $('#r-site').value });
+      shell(`<div class="stack"><h2>Pedido enviado! ✅</h2><p class="muted">A equipe recebeu o seu pedido e vai entrar em contato pelo contato que você informou.</p><button class="pri" id="r-again">Fazer outro pedido</button></div>`);
+      $('#r-again').onclick = draw;
+    } catch (err) { toast(err.message); btn.disabled = false; }
+  };
 }
 function signedOut() { if (!S.data) return; S.data = null; events?.close(); events = null; closeAll(); auth('login'); }
 function auth(kind, info = {}) {
@@ -331,6 +357,9 @@ function boardConfig(boardId) {
   const b = structuredClone(original);
   const read = () => { b.name = val('b-name'); b.team = val('b-team'); b.columns.forEach((c, i) => Object.assign(c, { name: val(`k-name${i}`), category: val(`k-cat${i}`), review: document.getElementById(`k-rev${i}`)?.checked || false, color: val(`k-color${i}`), autoPriority: val(`k-prio${i}`), autoAssignee: +val(`k-who${i}`) || null })); };
   const draw = () => modal(`${head('Configurar quadro')}<div class="fields">${input('b-name', 'Nome do quadro', b.name, 'text', 'maxlength="80"')}${field('Equipe', `<select id="b-team">${opts(TEAMS, b.team)}</select>`)}</div>
+    <div class="box stack"><h3>Pedidos por link</h3>${b.requestToken ? `<p class="muted">Qualquer pessoa com este link pode enviar um pedido, sem precisar de login. O pedido vira uma tarefa na primeira coluna e os gestores são avisados.</p>
+      <input type="text" readonly id="rq-link" value="${esc(location.origin)}/?pedido=${esc(b.requestToken)}" aria-label="Link de pedidos"><div class="row"><button data-m="rq-copy">Copiar link</button><button data-m="rq-renew">Gerar novo link</button><button class="danger" data-m="rq-off">Desligar</button></div>`
+      : '<p class="muted">Gere um link para clientes ou outras áreas pedirem trabalho a este quadro sem precisar de login.</p><button data-m="rq-on">Ativar link de pedidos</button>'}</div>
     <p class="muted">As automações valem quando uma tarefa entra na coluna.</p>${b.columns.map((c, i) => `<div class="colrow">${input(`k-name${i}`, 'Coluna', c.name, 'text', 'maxlength="60"')}
     ${field('Conta como', `<select id="k-cat${i}">${opts(CAT, c.category)}</select>`)}${field('Cor', `<select id="k-color${i}">${[['#6d28d9', 'Roxo'], ['#c0149f', 'Magenta'], ['#d9153f', 'Vermelho'], ['#c2580a', 'Laranja'], ['#0b7a55', 'Verde'], ['#1d63d8', 'Azul'], ['#5b6090', 'Cinza']].map(([v, n]) => opt(v, n, c.color)).join('')}</select>`)}
     <label class="li"><input type="checkbox" id="k-rev${i}"${isReview(c) ? ' checked' : ''}> Coluna de revisão (avisa o gestor e libera Aprovar / Pedir ajustes)</label>
@@ -340,6 +369,12 @@ function boardConfig(boardId) {
     <div class="row"><button data-m="addcol">+ Coluna</button><span class="sp"></span><button class="danger" data-m="delboard">Excluir quadro</button><button class="pri" data-m="save">Salvar</button></div>`, async (act, el) => {
       if (act === 'change') return;
       read(); const i = +el.dataset.id;
+      if (act.startsWith('rq-')) {
+        if (act === 'rq-copy') { try { await navigator.clipboard.writeText($('#rq-link').value); toast('Link copiado.'); } catch { $('#rq-link').select(); toast('Selecione e copie o link.'); } return; }
+        if (act === 'rq-renew' && !confirmTwice(el, 'O link antigo deixa de funcionar. Clique de novo')) return;
+        try { const r = await api('POST', `/api/boards/${b.id}/request-link`, { action: act.slice(3) }); b.requestToken = r.token; original.requestToken = r.token; draw(); load(); } catch (e) { toast(e.message); }
+        return;
+      }
       if (act === 'up' || act === 'down') { const j = i + (act === 'up' ? -1 : 1); [b.columns[i], b.columns[j]] = [b.columns[j], b.columns[i]]; return draw(); }
       if (act === 'delcol') { b.columns.splice(i, 1); return draw(); }
       if (act === 'addcol') { b.columns.push({ id: 'n' + Date.now().toString(36), name: 'Nova coluna', category: 'andamento', color: '#5b6090', autoPriority: '', autoAssignee: null }); return draw(); }
@@ -407,7 +442,7 @@ function drawDash(view) {
 }
 const summaryTable = (rows, people) => `<div class="scroll"><table><thead><tr><th>${people ? 'Colaborador' : 'Equipe'}</th><th>${people ? 'Atribuídas' : 'Total'}</th><th>Pendentes</th><th>Em andamento</th><th>Concluídas</th><th>Atrasadas</th><th>Perto do vencimento</th><th>Conclusão</th></tr></thead><tbody>${rows.map(r => `<tr><td>${people ? `<button class="link" data-a="dashuser" data-id="${r.id}">${esc(r.name)}</button>` : esc(r.name)}</td><td>${r.total}</td><td>${r.pendente}</td><td>${r.andamento}</td><td>${r.concluida}</td><td>${r.atrasada}</td><td>${r.proxima}</td><td>${r.percent}%</td></tr>`).join('')}</tbody></table></div>`;
 
-const KINDS = { atribuicao: 'Nova tarefa', prazo: 'Prazo alterado', comentario: 'Comentário', mencao: 'Menção', revisao: 'Aguardando revisão', ajustes: 'Ajustes pedidos', aprovacao: 'Aprovada', lembrete: 'Lembrete', atraso: 'Atraso' };
+const KINDS = { atribuicao: 'Nova tarefa', prazo: 'Prazo alterado', comentario: 'Comentário', mencao: 'Menção', pedido: 'Novo pedido', revisao: 'Aguardando revisão', ajustes: 'Ajustes pedidos', aprovacao: 'Aprovada', lembrete: 'Lembrete', atraso: 'Atraso' };
 const WA = { pendente: 'Na fila', enviando: 'Enviando', enviada: 'Enviada', entregue: 'Entregue', lida: 'Lida', falhou: 'Falhou', cancelada: 'Cancelada', sem_consentimento: 'Sem autorização', nao_configurado: 'Não configurado' };
 async function whatsappPage(view) {
   await run(async () => {
@@ -464,11 +499,22 @@ async function configPage(view) {
     <div class="box"><h3>Cópia de segurança</h3><p class="muted">No servidor, execute <b>npm run backup</b> para copiar o banco de dados e os anexos. Agende essa cópia diariamente e guarde em outro local.</p></div></div>`;
   });
 }
+let installEvent = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; if (page().kind === 'conta') render(); });
+window.addEventListener('appinstalled', () => { installEvent = null; toast('Collab instalado!'); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+const installBox = () => {
+  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) return '<div class="box"><h3>Aplicativo</h3><p class="muted">✔ O Collab já está instalado neste aparelho.</p></div>';
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  return `<div class="box stack"><h3>Instalar no celular</h3><p class="muted">Coloque o Collab na tela inicial para abrir como um aplicativo, com a logo, sem barra do navegador.</p>${installEvent ? '<button class="pri" data-a="install">Instalar aplicativo</button>'
+    : ios ? '<p>No iPhone: toque em <b>Compartilhar</b> (o quadrado com a seta) e depois em <b>Adicionar à Tela de Início</b>.</p>'
+    : '<p>No Android (Chrome): abra o menu <b>⋮</b> e toque em <b>Instalar aplicativo</b> ou <b>Adicionar à tela inicial</b>.</p>'}</div>`;
+};
 function accountPage(view) {
   const me = S.data.me;
   view.innerHTML = `<div class="page" style="max-width:560px"><form class="box stack" data-f="wa"><h3>Notificações por WhatsApp</h3>${input('w-phone', 'Número cadastrado pelo administrador', me.phone || 'não cadastrado', 'tel', 'readonly')}<p class="muted">Autorize somente se este número for seu. Para trocar o número, peça ao administrador.</p>
   <label class="check"><input type="checkbox" id="w-optin"${me.optin ? ' checked' : ''}> <span>${esc(S.data.consentText)}</span></label><p class="muted">${me.optin ? 'Autorização ativa.' : 'Você ainda não recebe mensagens pelo WhatsApp.'}</p><button class="pri">Salvar</button></form>
-  <form class="box stack" data-f="pass"><h3>Trocar senha</h3>${input('w-cur', 'Senha atual', '', 'password', 'required')}${input('w-new', 'Nova senha', '', 'password', 'required minlength="8"')}<button>Alterar senha</button></form></div>`;
+  <form class="box stack" data-f="pass"><h3>Trocar senha</h3>${input('w-cur', 'Senha atual', '', 'password', 'required')}${input('w-new', 'Nova senha', '', 'password', 'required minlength="8"')}<button>Alterar senha</button></form>${installBox()}</div>`;
 }
 const PAGES = { dashboard: dashPage, whatsapp: whatsappPage, arquivadas: archivedPage, pessoas: peoplePage, config: configPage, conta: accountPage };
 
@@ -500,6 +546,7 @@ document.addEventListener('click', e => {
   else if (a === 'reinvite') run(async () => { const r = await api('POST', `/api/users/${id}/invite`); await load(); inviteResult(r.invite, user(+id)?.email || ''); });
   else if (a === 'copylink') { const i = $('#inv-link'); i.select(); navigator.clipboard?.writeText(i.value).then(() => toast('Link copiado.'), () => toast('Selecione o link e copie.')); }
   else if (a === 'retry') run(() => api('POST', `/api/outbox/${id}/retry`)).then(() => render());
+  else if (a === 'install') { installEvent?.prompt(); installEvent = null; }
   else if (a === 'logout') run(() => api('POST', '/api/logout')).then(signedOut);
 });
 // O endereço #tarefa-N muda via pushState; voltar no navegador fecha a janela.
